@@ -1,0 +1,9 @@
+[package]
+name = "renderer_soft"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+description = "CPU software renderer derived from KengaAI Engine renderer_soft, extended for NEPTUNE: BELOW ZERO"
+
+[dependencies]
+engine_core = { path = "../engine_core" }

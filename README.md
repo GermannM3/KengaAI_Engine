@@ -18,6 +18,12 @@
   - `fps/`: основной модуль рендеринга.
   - `scene_fps/`: загрузка и управление сценами в формате JSON.
   - `model_loader/`: загрузчик 3D-моделей (например, `.obj`).
+- `crates_neptune/`: **новое поколение крейтов движка** (Rust, MIT), оттестированное на игре NEPTUNE: BELOW ZERO (Windows x64, 2026). Отдельный workspace (исключён из корневого, собирается сам по себе):
+  - `engine_core/`: сцена (`Scene`, `Node`, `Mesh`, `Camera`), математика (`Mat4`), PBR-палитры.
+  - `asset_gltf/`: загрузчик glTF/GLB, включая скелеты, `JOINTS_0`/`WEIGHTS_0` и `inverseBindMatrices` (скиннинг).
+  - `renderer_soft/`: многопоточный CPU-растеризатор (полосатая раскладка, LUT sRGB/linear, PBR-слои) — аварийный фолбэк.
+  - `renderer_gpu/`: GPU-рендер на wgpu 29 (Vulkan/DX12): HDR, тени PCF, ACES-тонмаппинг, bloom, 16 PBR-слоёв текстур, GPU-скиннинг (LBS до 4 костей на вершину в вершинном шейдере), offscreen-рендер и блит UI.
+  - `kengai_physics/`: **KengaAI Physics** — собственная детерминированная физика твёрдых тел (без внешних зависимостей): Sphere/Box(OBB)/Capsule/Plane, SAT + мультиконтакт, последовательные импульсы с трением/демпфированием/сном, шаровые сочленения с порогом разрыва (ragdoll, отрыв конечностей), события контактов/разрывов, группы коллизий. 10 unit-тестов.
 - `demos/`: примеры использования движка.
   - `kengaai-demo-fps`: демонстрация FPS-механик.
   - `kengaquest`: небольшая демо-игра.
@@ -95,3 +101,41 @@ npm run tauri:dev
 
 ---
 *© 2025 KengaAI Team*
+
+---
+
+## 🧩 Крейты для следующей игры: `crates_neptune/` (KengaAI Engine 2, 2026)
+
+Эти крейты выделены из продакшн-игры **NEPTUNE: BELOW ZERO** (открытый мир, Windows x64) и готовы к переиспользованию в следующем проекте «из коробки».
+
+```bash
+cd crates_neptune
+cargo check --offline                      # все 5 крейтов (Rust 1.85+, wgpu 29, кэш crates.io)
+cargo test  --offline -p kengai_physics    # 10/10 unit-тестов физики
+```
+
+> В `crates_neptune/Cargo.lock` зафиксированы проверенные версии зависимостей (`wgpu 29.0.4`, `windows 0.62.2`, `gltf 1.4.1`, `pollster 0.3.0`, `bytemuck 1.25.2`). Для сборки нужен Rust с edition 2021; целевая платформа — Windows x64 (Vulkan/DX12), `renderer_soft` и `kengai_physics` платформонезависимы.
+
+### Подключение в новом проекте
+
+```toml
+[dependencies]
+engine_core   = { path = "../KengaAI_Engine/crates_neptune/engine_core" }
+renderer_gpu  = { path = "../KengaAI_Engine/crates_neptune/renderer_gpu" }
+kengai_physics = { path = "../KengaAI_Engine/crates_neptune/kengai_physics" }
+```
+
+### KengaAI Physics — мини-пример
+
+```rust
+use kengai_physics::{Body, BodyKind, Collider, PhysicsWorld, Shape, Vec3};
+
+let mut world = PhysicsWorld::new();
+let ground = world.add_body(Body::new(BodyKind::Static, Shape::Plane { normal: Vec3::Y, offset: 0.0 }, Vec3::ZERO));
+let box_body = world.add_body(Body::new(BodyKind::Dynamic, Shape::Box { half: Vec3::new(0.5, 0.5, 0.5) }, Vec3::new(0.0, 2.0, 0.0)));
+// шаг симуляции с фиксированным dt, затем чтение позиций/поворотов тел
+world.step(1.0 / 60.0);
+let p = world.body(box_body).pos;
+```
+
+*Что уже проверено в игре на этих крейтах:* скелетная анимация 22-костных персонажей (GPU LBS), процедурные города (≈1200 меш-нод на район), HDR-рендер 1280×720 при 139–166 FPS на GTX 1660 SUPER, ragdoll-физика пешеходов (12 тел), разрушаемые машины/столбы/мебель, входимые интерьеры, 18+ эффекты крови. Подробности — в отчётах игры (`D:\NeptuneDevelopment\reports`).

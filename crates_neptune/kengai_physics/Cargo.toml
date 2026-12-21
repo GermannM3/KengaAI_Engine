@@ -1,0 +1,8 @@
+[package]
+name = "kengai_physics"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "KengaAI Engine - original deterministic 3D rigid-body physics (collisions, joints, ragdolls, destructible debris)"
+
+[dependencies]
