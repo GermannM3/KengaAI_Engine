@@ -1260,6 +1260,10 @@ impl GpuRenderer {
             let Some(mesh_name) = n.mesh_name() else {
                 continue;
             };
+            // Hidden nodes (e.g. unselected weapons, dormant boss shell) use s = 0.
+            if n.s[0].abs() < 1e-6 || n.s[1].abs() < 1e-6 || n.s[2].abs() < 1e-6 {
+                continue;
+            }
             if !self.meshes.contains_key(mesh_name) {
                 continue;
             }
