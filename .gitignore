@@ -28,3 +28,7 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.temp
+.venv/
+**/.venv/
+saves/
+*.crate

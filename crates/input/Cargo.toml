@@ -1,0 +1,13 @@
+[package]
+name = "input"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Input abstraction layer for Kenga engine (keyboard/mouse/gamepad)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+winit.workspace = true
+log.workspace = true

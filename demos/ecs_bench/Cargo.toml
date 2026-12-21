@@ -1,0 +1,16 @@
+[package]
+name = "ecs_bench"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+engine_core.workspace = true
+engine_ecs.workspace = true
+hecs.workspace = true
+log.workspace = true
+env_logger.workspace = true
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true

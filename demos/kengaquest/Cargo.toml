@@ -1,12 +1,15 @@
 [package]
 name = "kengaquest"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 
 [dependencies]
-anyhow = { workspace = true }
-env_logger = { workspace = true }
-log = { workspace = true }
-winit = { workspace = true }
-kengaai-fps = { path = "../../crates/fps" }
-kengaai-scene-fps = { path = "../../crates/scene_fps" }
+engine_core.workspace = true
+renderer_soft.workspace = true
+minifb = "0.27"
+image.workspace = true
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true

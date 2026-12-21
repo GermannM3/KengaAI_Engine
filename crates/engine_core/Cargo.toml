@@ -1,0 +1,11 @@
+[package]
+name = "engine_core"
+version = "0.1.2"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core types and scene utilities for Kenga engine"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

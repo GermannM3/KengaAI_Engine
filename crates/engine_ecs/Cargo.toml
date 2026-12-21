@@ -1,0 +1,14 @@
+[package]
+name = "engine_ecs"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Entity Component System for Kenga engine built on hecs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+hecs.workspace = true
+engine_core.workspace = true
+log.workspace = true

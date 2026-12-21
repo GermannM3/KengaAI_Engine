@@ -1,46 +1,63 @@
 [workspace]
-members = [
-  "crates/scene_fps",
-  "crates/fps",
-  "crates/model_loader",
-  "demos/fps",
-  "demos/kengaquest",
-  "demos/simple_test",
-  "demos/minimal",
-  "demos/gpu_test",
-]
 resolver = "2"
-
-# исключаем tauri-пакет студии из воркспейса движка
-exclude = [
-  "crates_neptune",
-  "studio/src-tauri",
+members = [
+    "crates/engine_core",
+    "crates/renderer_soft",
+    "crates/engine_ecs",
+    "crates/physics_rapier",
+    "crates/renderer_wgpu",
+    "crates/renderer_gpu",
+    "crates/asset_gltf",
+    "crates/audio_rodio",
+    "crates/script_rhai",
+    "crates/input",
+    "crates/kengai_physics",
+    "studio",
+    "demos/kengaquest",
+    "demos/engine_soft_demo",
+    "demos/ecs_bench",
+    "demos/render_offscreen",
 ]
 
 [workspace.package]
 edition = "2021"
 license = "MIT"
-authors = ["KengaAI Team"]
+repository = "https://github.com/GermannM3/KengaAI_Engine"
+rust-version = "1.75"
 
 [workspace.dependencies]
-anyhow = "1"
-thiserror = "1"
-log = "0.4"
-env_logger = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-glam = "0.27"
-winit = "0.29"
-wgpu = "0.20"
+image = "0.24"
+log = "0.4"
+env_logger = "0.11"
+
+engine_core = { version = "0.1.2", path = "crates/engine_core" }
+renderer_soft = { version = "0.2.0", path = "crates/renderer_soft" }
+engine_ecs = { version = "0.1.0", path = "crates/engine_ecs" }
+physics_rapier = { version = "0.1.0", path = "crates/physics_rapier" }
+kengai_physics = { version = "0.1.0", path = "crates/kengai_physics" }
+renderer_wgpu = { version = "0.1.0", path = "crates/renderer_wgpu" }
+renderer_gpu = { version = "0.1.0", path = "crates/renderer_gpu" }
+asset_gltf = { version = "0.1.0", path = "crates/asset_gltf" }
+audio_rodio = { version = "0.1.0", path = "crates/audio_rodio" }
+script_rhai = { version = "0.1.0", path = "crates/script_rhai" }
+input = { version = "0.1.0", path = "crates/input" }
+
+hecs = "0.10"
+rapier3d = "0.20"
+wgpu = "29"
+winit = "0.30"
 pollster = "0.3"
-hashbrown = "0.14"
-clap = { version = "4", features = ["derive"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
 bytemuck = { version = "1", features = ["derive"] }
+cgmath = "0.18"
+gltf = "1"
+rodio = "0.18"
+rhai = { version = "1", features = ["sync"] }
 
 [profile.release]
+opt-level = 3
 lto = "thin"
 codegen-units = 1
-opt-level = 3
-debug = 0
+panic = "abort"
+strip = true
