@@ -17,6 +17,7 @@
 ```bash
 cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu -p kengai_physics
 cargo test  -p kengai_physics          # 10 unit-тестов физики
+cargo test  -p renderer_gpu            # базис камеры (yaw+pitch без крена/переворота)
 ```
 
 Подключение в новом проекте (пути относительно папки движка):
@@ -41,7 +42,7 @@ bytemuck = { version = "1", features = ["derive"] }
 | Крейт | Версия | Назначение |
 |---|---|---|
 | `crates/engine_core` | 0.1.2 | Математика (`Mat4`), `Scene`/`Node`/`Mesh`, анимационные клипы (`AnimationClip`, `AnimationTrack`, `BlendMode`), скелеты (`Node.skin`, `Scene::skin_roots`/`skin_palettes`, `Mesh::joints`/`weights`), `Assets`/`AssetRegistry`, 2D-физика. |
-| `crates/renderer_gpu` | 0.1.0 | GPU-рендер на `wgpu 29`: HDR-таргет, карта теней с PCF, процедурный PBR-шейдинг (16 материалов), GPU-скиннинг (LBS до 4 костей на вершину в вершинном шейдере), ACES-тонмаппинг, bloom, виньетка, туман, offscreen-рендер и блит UI. |
+| `crates/renderer_gpu` | 0.1.0 | GPU-рендер на `wgpu 29`: HDR-таргет, карта теней с PCF, процедурный PBR-шейдинг (16 материалов), GPU-скиннинг (LBS до 4 костей на вершину в вершинном шейдере), ACES-тонмаппинг, bloom, виньетка, туман, offscreen-рендер и блит UI с сохранением пропорций 16:9 (letterbox/pillarbox). Камера: порядок поворотов pitch→yaw (как в `render.rs::cam_forward`, без крена/переворота при ненулевом yaw). |
 | `crates/renderer_soft` | 0.2.0 | Многопоточный CPU-растеризатор: LUT sRGB↔linear, PBR-слои, настраиваемый туман/дальность (`RenderConfig`), `render_scene_argb_over` (сцена поверх готового фона), а также прежний API (`render_scene`, `render_scene_rgb*`, `render_scene_argb_into*`). Аварийный фолбэк без GPU. |
 | `crates/asset_gltf` | 0.1.0 | Загрузчик glTF/GLB: узлы, меши, материалы, скелеты (`JOINTS_0`/`WEIGHTS_0`, `inverseBindMatrices`), сборка `Scene`. |
 | `crates/kengai_physics` | 0.1.0 | **KengaAI Physics** — собственная детерминированная физика твёрдых тел без внешних зависимостей: `Sphere` / `Box` (OBB) / `Capsule` / `Plane`, SAT + мультиконтакт, последовательные импульсы (8 итераций), трение, демпфирование, сон, шаровые сочленения с порогом разрыва (ragdoll, отрыв конечностей), события контактов и разрывов, кинематические тела. 10 unit-тестов. |
@@ -110,7 +111,7 @@ render_scene_argb_over(&scene, &assets, w, h, /*ssaa*/ 2, &background, &mut out,
 - `engine_core`: добавлены поля скиннинга — `Node.skin`, `Scene::skin_roots`, `Scene::skin_palettes`, `Mesh::joints`, `Mesh::weights`, конструктор `Scene::from_nodes`, учёт скиннинга в оценке размера меша. **Совместимость:** если вы создаёте `Node { .. }` / `Mesh { .. }` структуральными литералами, добавьте `skin: None` и `joints: Vec::new(), weights: Vec::new()` (пример — `demos/kengaquest`).
 - `renderer_soft 0.2.0`: LUT-преобразования sRGB, `RenderConfig` (туман/дальность отсечения), рендер поверх фона (`render_scene_argb_over`), ускорение; старые функции сохранены как обёртки.
 - `asset_gltf`: загрузка скелетов и весов вершин (`LoadedJoint`, `LoadedSkin`, `GltfPart`).
-- `renderer_gpu`: новый крейт (выделен из рендера NEPTUNE).
+- `renderer_gpu`: новый крейт (выделен из рендера NEPTUNE): исправлен порядок поворотов камеры (`apply_rot`: pitch→yaw, unit-тест `camera_basis_matches_yaw_pitch_convention`), блит UI `UiBlit::draw(..., target_w, target_h)` вписывает кадр 1280×720 в любой surface без растяжения и обрезки текста.
 - `kengai_physics`: новый крейт — собственная физика вместо `physics_rapier`.
 
 ## Структура репозитория

@@ -10,6 +10,7 @@ pub const UI_H: u32 = 720;
 const SHADER_HEAD: &str = r#"
 @group(0) @binding(0) var t: texture_2d<f32>;
 @group(0) @binding(1) var s: sampler;
+@group(0) @binding(2) var<uniform> u: vec4<f32>;
 
 struct VO {
     @builtin(position) clip: vec4<f32>,
@@ -21,7 +22,10 @@ fn vs(@builtin(vertex_index) vi: u32) -> VO {
     let x = f32((vi << 1u) & 2u);
     let y = f32(vi & 2u);
     var o: VO;
-    o.clip = vec4<f32>(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
+    let base = vec2<f32>(x * 2.0 - 1.0, y * 2.0 - 1.0);
+    // Aspect-preserving fit: u.x/u.y scale the 16:9 canvas inside any surface
+    // (letterbox / pillarbox) so HUD text is never cropped or stretched.
+    o.clip = vec4<f32>(base.x * u.x, base.y * u.y, 0.0, 1.0);
     o.uv = vec2<f32>(x, 1.0 - y);
     return o;
 }
@@ -41,6 +45,7 @@ pub struct UiBlit {
     tex: wgpu::Texture,
     view: wgpu::TextureView,
     bg: wgpu::BindGroup,
+    params_buf: wgpu::Buffer,
     pub target_format: wgpu::TextureFormat,
     pub srgb_target: bool,
 }
@@ -80,6 +85,16 @@ impl UiBlit {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                     count: None,
                 },
             ],
@@ -147,6 +162,12 @@ impl UiBlit {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ui_blit_params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ui_blit_bg"),
             layout: &layout,
@@ -159,6 +180,10 @@ impl UiBlit {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: params_buf.as_entire_binding(),
+                },
             ],
         });
         Self {
@@ -168,16 +193,34 @@ impl UiBlit {
             tex,
             view,
             bg,
+            params_buf,
             target_format,
             srgb_target,
         }
     }
 
-    /// Upload `pixels` (1280x720 u32 ARGB) and draw them stretched to `target`.
-    pub fn draw(&self, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::TextureView, pixels: &[u32]) {
+    /// Upload `pixels` (1280x720 u32 ARGB) and draw them aspect-fit into a
+    /// `target_w` x `target_h` surface (letterboxed / pillarboxed with black).
+    pub fn draw(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::TextureView,
+        pixels: &[u32],
+        target_w: u32,
+        target_h: u32,
+    ) {
         if pixels.len() < (UI_W * UI_H) as usize {
             return;
         }
+        let src_aspect = UI_W as f32 / UI_H as f32;
+        let dst_aspect = target_w.max(1) as f32 / target_h.max(1) as f32;
+        let (sx, sy) = if dst_aspect > src_aspect {
+            (src_aspect / dst_aspect, 1.0f32)
+        } else {
+            (1.0f32, dst_aspect / src_aspect)
+        };
+        queue.write_buffer(&self.params_buf, 0, cast_slice(&[sx, sy, 0.0f32, 0.0f32]));
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.tex,

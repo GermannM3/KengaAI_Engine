@@ -343,11 +343,15 @@ fn rot_z(a: f32, v: [f32; 3]) -> [f32; 3] {
     let (s, c) = a.sin_cos();
     [c * v[0] - s * v[1], s * v[0] + c * v[1], v[2]]
 }
-/// Local rotation (pitch, yaw, roll) applied to a direction (camera convention).
+/// Local rotation (pitch, yaw, roll) applied to a direction.
+/// Camera convention: pitch around local X first, then yaw around world Y,
+/// then roll around local Z — matches `render.rs::cam_forward` / `to_cam`
+/// and `renderer_soft::rotate_zyx`. (Applying yaw before pitch tilted and
+/// rolled the view whenever yaw and pitch were both non-zero.)
 fn apply_rot(r: [f32; 3], v: [f32; 3]) -> [f32; 3] {
-    let v = rot_z(r[2], v);
+    let v = rot_x(r[0], v);
     let v = rot_y(r[1], v);
-    rot_x(r[0], v)
+    rot_z(r[2], v)
 }
 
 fn srgb_lut() -> &'static [f32; 256] {
@@ -1556,5 +1560,36 @@ impl GpuRenderer {
 
         self.last_ms = t0.elapsed().as_secs_f32() * 1000.0;
         Ok(&self.pixels)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_basis_matches_yaw_pitch_convention() {
+        let cases = [
+            (0.0f32, 0.0f32),
+            (0.5, 1.0),
+            (0.9, std::f32::consts::FRAC_PI_2),
+            (1.0, std::f32::consts::PI),
+            (0.3, -2.2),
+            (-0.4, 0.7),
+        ];
+        for (pitch, yaw) in cases {
+            let r = [pitch, yaw, 0.0];
+            let fwd = normalize(apply_rot(r, [0.0, 0.0, -1.0]));
+            let up = normalize(apply_rot(r, [0.0, 1.0, 0.0]));
+            let (sp, cp) = pitch.sin_cos();
+            let (sy, cy) = yaw.sin_cos();
+            let want = [-sy * cp, sp, -cy * cp];
+            for i in 0..3 {
+                assert!((fwd[i] - want[i]).abs() < 1e-5, "fwd {:?} want {:?}", fwd, want);
+            }
+            let dot: f32 = (0..3).map(|i| fwd[i] * up[i]).sum();
+            assert!(dot.abs() < 1e-5, "camera up not perpendicular: {}", dot);
+            assert!(up[1] > 0.0, "camera up flipped at pitch {} yaw {}: {:?}", pitch, yaw, up);
+        }
     }
 }
