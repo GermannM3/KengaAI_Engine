@@ -112,6 +112,7 @@ render_scene_argb_over(&scene, &assets, w, h, /*ssaa*/ 2, &background, &mut out,
 - `renderer_soft 0.2.0`: LUT-преобразования sRGB, `RenderConfig` (туман/дальность отсечения), рендер поверх фона (`render_scene_argb_over`), ускорение; старые функции сохранены как обёртки.
 - `asset_gltf`: загрузка скелетов и весов вершин (`LoadedJoint`, `LoadedSkin`, `GltfPart`).
 - `renderer_gpu`: новый крейт (выделен из рендера NEPTUNE): исправлен порядок поворотов камеры (`apply_rot`: pitch→yaw, unit-тест `camera_basis_matches_yaw_pitch_convention`), блит UI `UiBlit::draw(..., target_w, target_h)` вписывает кадр 1280×720 в любой surface без растяжения и обрезки текста.
+- `renderer_gpu` (фаза 26): динамические точечные источники света (до 16: `GpuConfig.point_lights: Vec<PointLight>` — позиция, линейный цвет, интенсивность, радиус; диффуз + блик с квадратичным затуханием в forward-шейдере), SSAO по буферу глубины в финальном посте (`GpuConfig.ssao`, `ssao_radius`, 10 тапов, реконструкция мира через `inv_view_proj`, небо исключено), рендер-side LOD-отсечение мелких инстансов на дистанции (`GpuConfig.lod_cull`, поле `last_lod_culled`), юнит-тесты `matrix_inverse_roundtrip_and_unproject` и `frame_ubo_layout_matches_wgsl`.
 - `kengai_physics`: новый крейт — собственная физика вместо `physics_rapier`.
 
 ## Структура репозитория
