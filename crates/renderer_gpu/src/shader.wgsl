@@ -11,6 +11,11 @@ struct Frame {
     fog_color: vec4<f32>,   // rgb linear, w = fog near
     fog_params: vec4<f32>,  // x = fog far, y = exposure, z = bloom, w = vignette
     viewport: vec4<f32>,    // xy = internal size, zw = 1/size
+    inv_view_proj: mat4x4<f32>,
+    post_params: vec4<f32>, // x = SSAO strength, y = SSAO radius (m), zw unused
+    light_meta: vec4<f32>,  // x = active point light count
+    light_pos: array<vec4<f32>, 16>, // xyz = world position, w = radius
+    light_col: array<vec4<f32>, 16>, // rgb = linear colour * intensity
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -340,6 +345,25 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
     col += sky_rim * fres * (0.06 + 0.42 * metal + 0.20 * (1.0 - rough)) * ao;
 
     col += albedo * em * 1.55;
+
+    // Dynamic point lights: muzzle flash, scooter underglow, fires, neon pools.
+    let nl = u32(frame.light_meta.x + 0.5);
+    for (var li: u32 = 0u; li < nl; li = li + 1u) {
+        let lp = frame.light_pos[li];
+        let lc = frame.light_col[li];
+        let ld = lp.xyz - v.wpos;
+        let ldist = length(ld);
+        if (ldist < lp.w) {
+            let l = ld / max(ldist, 0.0001);
+            let att = 1.0 - ldist / lp.w;
+            let att2 = att * att;
+            let ndl_p = max(dot(n, l), 0.0);
+            let hv2 = normalize(l + vdir);
+            let ndh2 = max(dot(n, hv2), 0.0);
+            let spec_p = f0 * pow(ndh2, lobe) * spec_scale * (0.35 + 0.65 * ndl_p);
+            col += (albedo * (1.0 - 0.35 * metal) * ndl_p + spec_p) * lc.rgb * att2 * ao;
+        }
+    }
 
     let fog_f = smoothstep(frame.fog_color.w, frame.fog_params.x, dist);
     col = mix(col, frame.fog_color.rgb, fog_f);

@@ -23,6 +23,28 @@ pub const OUT_H: u32 = 720;
 const SHADOW_SIZE: u32 = 2048;
 pub const QUALITY_SIZES: [(u32, u32); 3] = [(640, 360), (960, 540), (1280, 720)];
 const INST_STRIDE: u64 = std::mem::size_of::<GpuInstance>() as u64;
+/// Maximum dynamic point lights evaluated per pixel in the forward pass.
+pub const MAX_POINT_LIGHTS: usize = 16;
+
+/// A dynamic point light: position, linear RGB colour, intensity and influence radius.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct PointLight {
+    pub pos: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub radius: f32,
+}
+
+impl Default for PointLight {
+    fn default() -> Self {
+        Self {
+            pos: [0.0; 3],
+            color: [1.0, 1.0, 1.0],
+            intensity: 1.0,
+            radius: 8.0,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct GpuConfig {
@@ -40,6 +62,14 @@ pub struct GpuConfig {
     pub bloom: f32,
     pub vignette: f32,
     pub cull_distance: f32,
+    /// Dynamic point lights for this frame (up to `MAX_POINT_LIGHTS`).
+    pub point_lights: Vec<PointLight>,
+    /// Screen-space ambient occlusion strength (0 = off, 0.55 = default).
+    pub ssao: f32,
+    /// SSAO world-space sample radius in metres.
+    pub ssao_radius: f32,
+    /// Cull sub-centimetre detail instances at long range (renderer-side LOD).
+    pub lod_cull: bool,
 }
 
 impl Default for GpuConfig {
@@ -59,6 +89,10 @@ impl Default for GpuConfig {
             bloom: 0.9,
             vignette: 0.35,
             cull_distance: 170.0,
+            point_lights: Vec::new(),
+            ssao: 0.55,
+            ssao_radius: 0.85,
+            lod_cull: true,
         }
     }
 }
@@ -104,6 +138,15 @@ struct FrameUbo {
     fog_color: [f32; 4],
     fog_params: [f32; 4],
     viewport: [f32; 4],
+    inv_view_proj: [[f32; 4]; 4],
+    /// x = SSAO strength, y = SSAO radius (m), z/w unused.
+    post_params: [f32; 4],
+    /// x = active point light count, yzw unused.
+    light_meta: [f32; 4],
+    /// xyz = world position, w = radius.
+    light_pos: [[f32; 4]; MAX_POINT_LIGHTS],
+    /// rgb = linear colour * intensity, w = unused.
+    light_col: [[f32; 4]; MAX_POINT_LIGHTS],
 }
 
 const V_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
@@ -134,6 +177,8 @@ struct GpuMesh {
     vb: wgpu::Buffer,
     ib: wgpu::Buffer,
     index_count: u32,
+    /// Mesh-local bounding radius (used by the renderer-side LOD cull).
+    radius: f32,
 }
 
 struct SkyGpu {
@@ -296,6 +341,51 @@ fn to_cols(m: M4) -> M4 {
     c
 }
 
+/// General 4x4 inverse (row-major) via Gauss-Jordan elimination in f64.
+/// Returns identity for a singular matrix.
+fn mat_inv(m: M4) -> M4 {
+    let mut a = [[0.0f64; 8]; 4];
+    for r in 0..4 {
+        for c in 0..4 {
+            a[r][c] = m[r][c] as f64;
+        }
+        a[r][4 + r] = 1.0;
+    }
+    for col in 0..4 {
+        let mut piv = col;
+        for r in (col + 1)..4 {
+            if a[r][col].abs() > a[piv][col].abs() {
+                piv = r;
+            }
+        }
+        if a[piv][col].abs() < 1e-12 {
+            return Mat4::identity().m;
+        }
+        a.swap(col, piv);
+        let d = a[col][col];
+        for c in 0..8 {
+            a[col][c] /= d;
+        }
+        for r in 0..4 {
+            if r != col {
+                let f = a[r][col];
+                if f != 0.0 {
+                    for c in 0..8 {
+                        a[r][c] -= f * a[col][c];
+                    }
+                }
+            }
+        }
+    }
+    let mut out = [[0.0f32; 4]; 4];
+    for r in 0..4 {
+        for c in 0..4 {
+            out[r][c] = a[r][4 + c] as f32;
+        }
+    }
+    out
+}
+
 fn look_at_rh(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> M4 {
     let f = normalize(sub(target, eye));
     let s = normalize(cross(f, up));
@@ -419,6 +509,7 @@ pub struct GpuRenderer {
 
     frame_layout: wgpu::BindGroupLayout,
     shadow_layout: wgpu::BindGroupLayout,
+    sky_layout: wgpu::BindGroupLayout,
     tex_layout: wgpu::BindGroupLayout,
     frame_buf: wgpu::Buffer,
     frame_bg: wgpu::BindGroup,
@@ -455,6 +546,8 @@ pub struct GpuRenderer {
     pixels: Vec<u32>,
     pub last_ms: f32,
     pub last_instances: usize,
+    /// Instances skipped this frame by the renderer-side distance LOD cull.
+    pub last_lod_culled: usize,
 }
 
 impl GpuRenderer {
@@ -599,6 +692,28 @@ impl GpuRenderer {
                 },
             ],
         });
+        // Two-entry layout for the sky blit (colour + sampler).
+        let sky_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sky_layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
         let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tex_layout"),
             entries: &[
@@ -616,6 +731,17 @@ impl GpuRenderer {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                // Scene depth for SSAO in the final post pass.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Depth,
+                    },
                     count: None,
                 },
             ],
@@ -672,6 +798,11 @@ impl GpuRenderer {
         let post_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("post_pl"),
             bind_group_layouts: &[Some(&frame_layout), Some(&tex_layout)],
+            immediate_size: 0,
+        });
+        let sky_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sky_pl"),
+            bind_group_layouts: &[Some(&frame_layout), Some(&sky_layout)],
             immediate_size: 0,
         });
 
@@ -752,7 +883,7 @@ impl GpuRenderer {
 
         let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sky_pipeline"),
-            layout: Some(&post_pl),
+            layout: Some(&sky_pl),
             vertex: wgpu::VertexState {
                 module: &post_sm,
                 entry_point: Some("vs_full"),
@@ -902,6 +1033,7 @@ impl GpuRenderer {
             backend: format!("{:?}", info.backend),
             frame_layout,
             shadow_layout,
+            sky_layout,
             tex_layout,
             frame_buf,
             frame_bg,
@@ -931,6 +1063,7 @@ impl GpuRenderer {
             pixels: vec![0xFF00_0000; (OUT_W * OUT_H) as usize],
             last_ms: 0.0,
             last_instances: 0,
+            last_lod_culled: 0,
         })
     }
 
@@ -1026,7 +1159,7 @@ impl GpuRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1051,6 +1184,10 @@ impl GpuRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&depth_view),
                 },
             ],
         });
@@ -1104,10 +1241,15 @@ impl GpuRenderer {
                 contents: bytemuck::cast_slice(&indices),
                 usage: wgpu::BufferUsages::INDEX,
             });
+        let mut radius = 0.0f32;
+        for p in &mesh.positions {
+            radius = radius.max((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt());
+        }
         Some(GpuMesh {
             vb,
             ib,
             index_count: indices.len() as u32,
+            radius,
         })
     }
 
@@ -1172,7 +1314,7 @@ impl GpuRenderer {
         });
         let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sky_bg"),
-            layout: &self.tex_layout,
+            layout: &self.sky_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -1251,6 +1393,7 @@ impl GpuRenderer {
         // root node transform and append the skin's joint palette to `skin_mats`.
         let mut buckets: BTreeMap<&str, Vec<GpuInstance>> = BTreeMap::new();
         let lut = srgb_lut();
+        let mut lod_culled = 0usize;
         let mut skin_mats: Vec<f32> = Vec::new();
         let mut skin_base_by_id: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
         for (i, n) in scene.nodes.iter().enumerate() {
@@ -1294,14 +1437,26 @@ impl GpuRenderer {
                 (wm.get(i).copied().unwrap_or_else(Mat4::identity), -1.0)
             };
             let wp = world.transform_point([0.0, 0.0, 0.0]);
-            if cfg.cull_distance > 0.0 && len3(sub(wp, eye)) > cfg.cull_distance {
+            let dist = len3(sub(wp, eye));
+            if cfg.cull_distance > 0.0 && dist > cfg.cull_distance {
                 continue;
             }
-            let (base, mat, uv_mesh) = node_style(&n.id);
-            let col = [lut[base[0] as usize], lut[base[1] as usize], lut[base[2] as usize], 1.0];
             let c0 = world.transform_normal([1.0, 0.0, 0.0]);
             let c1 = world.transform_normal([0.0, 1.0, 0.0]);
             let c2 = world.transform_normal([0.0, 0.0, 1.0]);
+            // Renderer-side LOD: sub-centimetre detail instances (bolts, LED strips,
+            // tiny signage) are culled once they cover too few pixels to matter.
+            if cfg.lod_cull {
+                let mr = self.meshes.get(mesh_name).map(|m| m.radius).unwrap_or(0.0);
+                let smax = len3(c0).max(len3(c1)).max(len3(c2));
+                let wr = mr * smax;
+                if (dist > 48.0 && wr < 0.09) || (dist > 85.0 && wr < 0.20) {
+                    lod_culled += 1;
+                    continue;
+                }
+            }
+            let (base, mat, uv_mesh) = node_style(&n.id);
+            let col = [lut[base[0] as usize], lut[base[1] as usize], lut[base[2] as usize], 1.0];
             let inst = GpuInstance {
                 m0: [world.m[0][0], world.m[1][0], world.m[2][0], world.m[3][0]],
                 m1: [world.m[0][1], world.m[1][1], world.m[2][1], world.m[3][1]],
@@ -1382,6 +1537,26 @@ impl GpuRenderer {
         let amb_top = lin3(cfg.ambient_top_srgb);
         let amb_bot = lin3(cfg.ambient_bot_srgb);
         let sun_lin = lin3(cfg.sun_color_srgb);
+        // Dynamic point lights (up to MAX_POINT_LIGHTS): xyz + radius, linear rgb * intensity.
+        let mut light_pos = [[0.0f32; 4]; MAX_POINT_LIGHTS];
+        let mut light_col = [[0.0f32; 4]; MAX_POINT_LIGHTS];
+        let mut light_count = 0usize;
+        for l in cfg.point_lights.iter() {
+            if light_count >= MAX_POINT_LIGHTS {
+                break;
+            }
+            if l.intensity <= 0.0 || l.radius <= 0.01 {
+                continue;
+            }
+            light_pos[light_count] = [l.pos[0], l.pos[1], l.pos[2], l.radius];
+            light_col[light_count] = [
+                l.color[0] * l.intensity,
+                l.color[1] * l.intensity,
+                l.color[2] * l.intensity,
+                0.0,
+            ];
+            light_count += 1;
+        }
         let ubo = FrameUbo {
             view_proj: to_cols(view_proj),
             light_vp: to_cols(light_vp),
@@ -1393,9 +1568,15 @@ impl GpuRenderer {
             fog_color: [fog_lin[0], fog_lin[1], fog_lin[2], cfg.fog_near],
             fog_params: [cfg.fog_far, cfg.exposure, cfg.bloom, cfg.vignette],
             viewport: [iw as f32, ih as f32, 1.0 / iw as f32, 1.0 / ih as f32],
+            inv_view_proj: to_cols(mat_inv(view_proj)),
+            post_params: [cfg.ssao, cfg.ssao_radius, 0.0, 0.0],
+            light_meta: [light_count as f32, 0.0, 0.0, 0.0],
+            light_pos,
+            light_col,
         };
         self.queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&ubo));
         self.last_instances = ordered.len();
+        self.last_lod_culled = lod_culled;
         if std::env::var("NEPTUNE_GPU_DEBUG").is_ok() {
             let p = [ordered[0].m3[0], ordered[0].m3[1], ordered[0].m3[2], 1.0];
             let mut clip = [0.0f32; 4];
@@ -1403,8 +1584,8 @@ impl GpuRenderer {
                 clip[r] = view_proj[r][0] * p[0] + view_proj[r][1] * p[1] + view_proj[r][2] * p[2] + view_proj[r][3];
             }
             eprintln!(
-                "[gpu-debug] eye={:?} fwd={:?} instances={} batches={} first={:?} pos={:?} clip={:?}",
-                eye, fwd, ordered.len(), batches.len(), batches.first(), [p[0], p[1], p[2]], clip
+                "[gpu-debug] eye={:?} fwd={:?} instances={} lod_culled={} batches={} first={:?} pos={:?} clip={:?}",
+                eye, fwd, ordered.len(), lod_culled, batches.len(), batches.first(), [p[0], p[1], p[2]], clip
             );
             eprintln!("[gpu-debug] batch list: {:?}", batches.iter().take(6).collect::<Vec<_>>());
             eprintln!("[gpu-debug] mesh keys sample: {:?}", self.meshes.keys().take(8).collect::<Vec<_>>());
@@ -1595,5 +1776,47 @@ mod tests {
             assert!(dot.abs() < 1e-5, "camera up not perpendicular: {}", dot);
             assert!(up[1] > 0.0, "camera up flipped at pitch {} yaw {}: {:?}", pitch, yaw, up);
         }
+    }
+
+    #[test]
+    fn matrix_inverse_roundtrip_and_unproject() {
+        let eye = [3.0f32, 12.0, 40.0];
+        let fwd = normalize([-0.2, -0.25, -1.0]);
+        let view = look_at_rh(eye, add(eye, fwd), [0.0, 1.0, 0.0]);
+        let proj = perspective_rh(60f32.to_radians(), 16.0 / 9.0, 0.12, 900.0);
+        let vp = mat_mul(proj, view);
+        let inv = mat_inv(vp);
+        let id = mat_mul(vp, inv);
+        for r in 0..4 {
+            for c in 0..4 {
+                let want = if r == c { 1.0 } else { 0.0 };
+                assert!((id[r][c] - want).abs() < 1e-3, "vp*inv[{r}][{c}] = {}", id[r][c]);
+            }
+        }
+        // A world point projected to NDC and unprojected from its depth must return.
+        let p = [7.5f32, 3.2, -18.0];
+        let clip = [
+            vp[0][0] * p[0] + vp[0][1] * p[1] + vp[0][2] * p[2] + vp[0][3],
+            vp[1][0] * p[0] + vp[1][1] * p[1] + vp[1][2] * p[2] + vp[1][3],
+            vp[2][0] * p[0] + vp[2][1] * p[1] + vp[2][2] * p[2] + vp[2][3],
+            vp[3][0] * p[0] + vp[3][1] * p[1] + vp[3][2] * p[2] + vp[3][3],
+        ];
+        let ndc = [clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3], 1.0];
+        let mut back = [0.0f32; 4];
+        for r in 0..4 {
+            back[r] = inv[r][0] * ndc[0] + inv[r][1] * ndc[1] + inv[r][2] * ndc[2] + inv[r][3];
+        }
+        for i in 0..3 {
+            assert!((back[i] / back[3] - p[i]).abs() < 1e-3, "unproject axis {i}: {:?}", back);
+        }
+    }
+
+    #[test]
+    fn frame_ubo_layout_matches_wgsl() {
+        // 2 mat4 (8 vec4) + 8 vec4 + inv_view_proj (4 vec4) + post_params
+        // + light_meta + 16 light_pos vec4 + 16 light_col vec4
+        // = 54 vec4 = 864 bytes, 16-byte aligned for std140-like WGSL uniforms.
+        assert_eq!(std::mem::size_of::<FrameUbo>(), 864);
+        assert_eq!(std::mem::size_of::<FrameUbo>() % 16, 0);
     }
 }
