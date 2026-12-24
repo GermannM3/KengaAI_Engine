@@ -6,3 +6,6 @@ edition.workspace = true
 [dependencies]
 engine_core.workspace = true
 renderer_soft.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true

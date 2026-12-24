@@ -2112,6 +2112,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hello_kenga"
+version = "0.1.0"
+dependencies = [
+ "engine_core",
+ "renderer_gpu",
+ "renderer_soft",
+]
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4194,7 +4203,10 @@ name = "render_offscreen"
 version = "0.1.0"
 dependencies = [
  "engine_core",
+ "image 0.24.9",
  "renderer_soft",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

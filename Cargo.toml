@@ -20,6 +20,7 @@ members = [
     "demos/engine_soft_demo",
     "demos/ecs_bench",
     "demos/render_offscreen",
+    "demos/hello_kenga",
 ]
 
 [workspace.package]
