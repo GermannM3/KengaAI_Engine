@@ -9,7 +9,7 @@ verlet-ткань, ядро редактора сцен и платформен�
 |---|---|
 | [GETTING_STARTED.md](GETTING_STARTED.md) | требования, быстрый старт, первый проект на `hello_kenga`, тесты |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | карта крейтов, модель сцены, конвейер рендера, физика, анимация, ткань, редактор, платформы |
-| [COOKBOOK.md](COOKBOOK.md) | рецепты кода: сцена, GLB, кадр, свет/SSAO/LOD, физика, анимация, ткань, редактор, JSON сцены |
+| [COOKBOOK.md](COOKBOOK.md) | рецепты кода: сцена, GLB, кадр, свет/SSAO/LOD, физика, анимация, ткань, редактор/гизмо/префабы/hot reload, JSON сцены |
 | [ROADMAP.md](ROADMAP.md) | честный статус относительно Unity-пробелов: что сделано, что осталось |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | сборка, тесты, стиль, правила коммитов |
 | [CHANGELOG.md](CHANGELOG.md) | история изменений движка |

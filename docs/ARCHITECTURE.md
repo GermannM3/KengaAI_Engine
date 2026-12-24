@@ -72,10 +72,18 @@ Verlet-сетка `cols × rows`: верхний ряд закреплён на 
 ## Редактор сцен (`scene_editor`)
 
 `FlyCamera` (WASD/QE + обзор, повороты как в рендере), `EditorState` (`mode`, `snap`, `selected`,
-`dirty`, история `Op::Transform/Add/Remove`), `pick`/`pick_ray`/`screen_ray` (луч против локального
-AABB меша), `duplicate_selected`/`delete_selected`, `save_scene`/`load_scene` (строгий JSON без
-паник; повторяющиеся id в группах пропов допускаются). UI-хост (окно, оверлей, горячие клавиши)
-живёт в игре.
+`dirty`, история `Op::Transform/Add/Remove`, `add_prefab`, `reset_history`), `pick`/`pick_ray`/
+`screen_ray` + `project_screen` (луч против локального AABB меша и обратная проекция), гизмо
+трансформаций (`gizmo_len`, `gizmo_axes`, `gizmo_pick` — ближайшая ось X/Y/Z в пикселях,
+`gizmo_drag_delta` — дельта вдоль оси через ближайшую точку луча к оси, привязка Move/Rotate/
+Scale), иерархия сцены (`hierarchy` — depth-first строки с depth/has_children, сироты и циклы
+не теряются; `hierarchy_neighbor` — листание с закольцовыванием), каталог префабов
+(`builtin_prefabs` — 8 одномешевых пропов, `prefab_node` — id в стиле
+`K<mat>_<rrggbb>_<key>_prefab_<n>` с уникальным суффиксом), `duplicate_selected`/
+`delete_selected`, `ray_plane_y` (точка постановки на землю), `save_scene`/`load_scene` (строгий
+JSON без паник; повторяющиеся id в группах пропов допускаются), `SceneWatcher` (горячая
+перезагрузка: `poll()` возвращает true один раз при смене размера или mtime файла). UI-хост
+(окно, оверлей, горячие клавиши, тяга мышью) живёт в игре.
 
 ## Платформы
 
@@ -86,6 +94,6 @@ AABB меша), `duplicate_selected`/`delete_selected`, `save_scene`/`load_scene
 
 ## Ограничения текущей версии
 
-См. [ROADMAP.md](ROADMAP.md): нет импорта glTF-анимаций, gizmo мышью/иерархии/каталога префабов
-в редакторе, SSR/частиц/декалей/воды как систем движка, консолей и мобильных платформ;
+См. [ROADMAP.md](ROADMAP.md): нет импорта glTF-анимаций, drag&drop префабов мышью и
+редактирования свойств материалов/света в редакторе, SSR/частиц/декалей/воды как систем движка, консолей и мобильных платформ;
 точечные источники без теней; SSAO depth-only.

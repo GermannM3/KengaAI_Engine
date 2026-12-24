@@ -12,7 +12,7 @@ cargo test -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p ken
 cargo run --release -p hello_kenga --offline -- hello_kenga.ppm
 ```
 
-Тесты должны быть зелёными до отправки PR: `kengai_physics` 10, `renderer_gpu` 3, `scene_editor` 5,
+Тесты должны быть зелёными до отправки PR: `kengai_physics` 10, `renderer_gpu` 3, `scene_editor` 9,
 `animation` 5, `kengai_cloth` 3.
 
 ## Правила

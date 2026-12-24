@@ -122,7 +122,41 @@ let _ = scene_editor::load_scene(&mut scene, "saves/scene.json")?;
 `FlyCamera { pos, yaw, pitch, speed }` — `look(dx, dy, sens)`, `advance(fwd, strafe, up, fast, dt)`,
 `sync_to_scene(&mut scene)` пишет узел `camera`.
 
-## 8. Платформенный слой
+## 8. Гизмо, иерархия, префабы, горячая перезагрузка
+
+```rust
+use scene_editor::{builtin_prefabs, gizmo_drag_delta, gizmo_pick, hierarchy, SceneWatcher};
+
+// Pivot выбранного узла и длина осей по дистанции до камеры.
+let origin = scene.world_pos(sel);
+let len = scene_editor::gizmo_len(dist(cam_eye, origin));
+// Наведение/захват оси под курсором (0=X, 1=Y, 2=Z), порог 14 px.
+if let Some(axis) = gizmo_pick(cam_eye, cam_rot, 60.0, [1280.0, 720.0], [mx, my], origin, len, 14.0) {
+    // Дельта вдоль оси от точки захвата до текущего курсора (с привязкой).
+    let d = gizmo_drag_delta(cam_eye, cam_rot, 60.0, [1280.0, 720.0], origin, axis, len,
+                             Mode::Move, start_mouse, [mx, my], /*snap_on*/ true, &ed.snap);
+    let tr = scene_editor::apply_delta(&before, Mode::Move, axis, d.unwrap_or(0.0));
+    ed.preview_selected(&mut scene, tr);
+    // ... на отпускании ЛКМ: ed.commit_selected(&scene, before)
+}
+
+// Иерархия depth-first: строки с depth/has_children; Tab / - = листают выбор.
+let rows = hierarchy(&scene);
+let next = scene_editor::hierarchy_neighbor(&rows, ed.selected, 1);
+
+// Префаб из встроенного каталога — поставить на землю (y = 0), undo-шаг Op::Add.
+let prefab = &builtin_prefabs()[0];
+let idx = ed.add_prefab(&mut scene, prefab, [2.0, 0.0, 5.0]);
+
+// Горячая перезагрузка: watcher возвращает true один раз на изменение файла.
+let mut watcher = SceneWatcher::new("saves/scene.json");
+if watcher.poll() {
+    let n = scene_editor::load_scene(&mut scene, "saves/scene.json")?;
+    ed.reset_history();
+}
+```
+
+## 9. Платформенный слой
 
 ```rust
 // В игре (platform.rs): динамическая загрузка XInput/Steam API с заглушками для не-Windows.

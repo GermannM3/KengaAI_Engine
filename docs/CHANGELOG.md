@@ -1,6 +1,31 @@
 # Changelog движка KengaAI Engine
 
-## Не выпущено (фаза 29 — экосистема и документация)
+## Не выпущено (фаза 30 — расширение редактора сцен)
+
+- `crates/scene_editor`:
+  - проекция и гизмо: `project_screen` (обратная к `screen_ray`), `gizmo_len`, `gizmo_axes`,
+    `gizmo_pick` (ближайшая ось X/Y/Z в пикселях, порог), `gizmo_drag_delta` (дельта вдоль
+    мировой оси через ближайшую точку луча к оси: метры / радианы / относительный масштаб,
+    квантование по `Snap` или сырая дельта), `ray_plane_y` (точка постановки на землю);
+  - иерархия: `HierarchyRow { index, depth, has_children, id, name }`, `hierarchy(scene)`
+    (depth-first, сироты и циклы поднимаются на depth 0, каждый узел ровно один раз),
+    `hierarchy_neighbor(rows, current, step)` (листание с закольцовыванием);
+  - каталог префабов: `Prefab { key, name, mesh, style, scale, lift }`, `builtin_prefabs()`
+    (8 пропов: ящик, бочка, колонна, фонарь, неон-маяк, голо-кольцо, конус-маркер, купол),
+    `prefab_node()` (id `K<mat>_<rrggbb>_<key>_prefab_<n>`, уникальный в сцене, подъём на
+    `lift`), `EditorState::add_prefab` (undo-шаг `Op::Add`, выбирает новый узел);
+  - `EditorState::reset_history` (после замены сцены с диска);
+  - `SceneWatcher` (наблюдатель файла для горячей перезагрузки: `new`, `arm`, `poll` —
+    одно срабатывание на изменение размера или mtime).
+  - Unit-тесты: 5 → 9 (`projection_gizmo_pick_and_drag`, `hierarchy_order_and_neighbor`,
+    `prefab_catalog_and_add`, `watcher_detects_external_edits`).
+- Документация: README (описание крейта и интеграции), `docs/ARCHITECTURE.md`,
+  `docs/ROADMAP.md` (статус редактора и оставшиеся пункты), `docs/COOKBOOK.md`
+  (рецепт 8 «Гизмо, иерархия, префабы, горячая перезагрузка»), `docs/GETTING_STARTED.md`
+  и `docs/CONTRIBUTING.md` (9 тестов scene_editor).
+
+## 0aebfa8 / 20a1700 — фаза 29: экосистема и документация
+
 
 - `docs/`: `README.md` (индекс), `GETTING_STARTED.md`, `ARCHITECTURE.md`, `COOKBOOK.md`,
   `ROADMAP.md`, `CONTRIBUTING.md`, этот `CHANGELOG.md`.

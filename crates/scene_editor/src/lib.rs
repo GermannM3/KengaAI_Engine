@@ -8,12 +8,18 @@
 //! - transform editing ([`Mode`] Move / Rotate / Scale) with snapping,
 //!   duplicate, delete and an undo/redo stack of [`Op`]s;
 //! - strict scene JSON save/load ([`save_scene`], [`load_scene`]) that never
-//!   panics on malformed files and validates the node graph before applying.
+//!   panics on malformed files and validates the node graph before applying;
+//! - transform gizmo helpers ([`project_screen`], [`gizmo_pick`],
+//!   [`gizmo_drag_delta`]) — axis handle hit-test and snapped drag deltas;
+//! - scene hierarchy ([`hierarchy`], [`hierarchy_neighbor`]);
+//! - prefab catalog ([`builtin_prefabs`], [`prefab_node`], [`EditorState::add_prefab`]);
+//! - scene file watcher for hot reload ([`SceneWatcher`]).
 
 use engine_core::{AnimationClip, Assets, Mat4, Node, Scene};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 // ---------------------------------------------------------------------------
 // Small vector / matrix helpers (row-major Mat4, same layout as engine_core)
@@ -719,6 +725,386 @@ impl EditorState {
         let world = wm.get(idx).copied()?;
         Some(m4_point(&world.m, aabb.center()))
     }
+
+    /// Place a prefab at ground position `pos` as an undoable `Op::Add` and select it.
+    /// Returns the index of the new node (always the last node in the scene).
+    pub fn add_prefab(&mut self, scene: &mut Scene, prefab: &Prefab, pos: [f32; 3]) -> usize {
+        let node = prefab_node(prefab, pos, scene);
+        scene.nodes.push(node.clone());
+        scene.rebuild_indices();
+        self.push_op(Op::Add { node });
+        let idx = scene.nodes.len() - 1;
+        self.selected = Some(idx);
+        idx
+    }
+
+    /// Drop undo/redo history and selection (used after the scene is replaced from disk).
+    pub fn reset_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.selected = None;
+        self.dirty = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Projection & transform gizmo
+// ---------------------------------------------------------------------------
+
+/// World-space length of the gizmo axes for a camera `dist` metres from the pivot.
+pub fn gizmo_len(dist: f32) -> f32 {
+    (dist * 0.14).clamp(0.6, 6.0)
+}
+
+/// Project a world point to viewport pixels (origin top-left, same projection as
+/// [`screen_ray`]); returns `None` when the point is behind the camera.
+pub fn project_screen(
+    eye: [f32; 3],
+    rot: [f32; 3],
+    fov_y_deg: f32,
+    viewport: [f32; 2],
+    p: [f32; 3],
+) -> Option<[f32; 2]> {
+    let fwd = apply_rot(rot, [0.0, 0.0, -1.0]);
+    let up = apply_rot(rot, [0.0, 1.0, 0.0]);
+    let right = v_norm(v_cross(fwd, up));
+    let rel = v_sub(p, eye);
+    let cz = v_dot(rel, fwd);
+    if cz <= 0.12 {
+        return None;
+    }
+    let cx = v_dot(rel, right);
+    let cy = v_dot(rel, up);
+    let f = 1.0 / (fov_y_deg.to_radians() * 0.5).tan();
+    let aspect = viewport[0] / viewport[1].max(1.0);
+    let nx = (cx * f / aspect) / cz;
+    let ny = (cy * f) / cz;
+    Some([
+        (nx * 0.5 + 0.5) * viewport[0],
+        (1.0 - (ny * 0.5 + 0.5)) * viewport[1],
+    ])
+}
+
+/// World-space axis tips of the move/rotate/scale gizmo (X, Y, Z).
+pub fn gizmo_axes(origin: [f32; 3], len: f32) -> [[f32; 3]; 3] {
+    [
+        [origin[0] + len, origin[1], origin[2]],
+        [origin[0], origin[1] + len, origin[2]],
+        [origin[0], origin[1], origin[2] + len],
+    ]
+}
+
+fn dist_point_segment_2d(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let ap = [p[0] - a[0], p[1] - a[1]];
+    let l2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let t = if l2 < 1e-8 {
+        0.0
+    } else {
+        ((ap[0] * ab[0] + ap[1] * ab[1]) / l2).clamp(0.0, 1.0)
+    };
+    let q = [a[0] + ab[0] * t, a[1] + ab[1] * t];
+    let dx = p[0] - q[0];
+    let dy = p[1] - q[1];
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Axis (0 = X, 1 = Y, 2 = Z) whose on-screen handle is nearest to `mouse`
+/// within `threshold_px` pixels, or `None` if no handle is under the cursor.
+/// Ties keep the lower axis index (X before Y before Z).
+pub fn gizmo_pick(
+    eye: [f32; 3],
+    rot: [f32; 3],
+    fov_y_deg: f32,
+    viewport: [f32; 2],
+    mouse: [f32; 2],
+    origin: [f32; 3],
+    len: f32,
+    threshold_px: f32,
+) -> Option<usize> {
+    let o = project_screen(eye, rot, fov_y_deg, viewport, origin)?;
+    let tips = gizmo_axes(origin, len);
+    let mut best: Option<(usize, f32)> = None;
+    for a in 0..3 {
+        let Some(t) = project_screen(eye, rot, fov_y_deg, viewport, tips[a]) else {
+            continue;
+        };
+        let d = dist_point_segment_2d(mouse, o, t);
+        if d <= threshold_px && best.map_or(true, |b| d < b.1) {
+            best = Some((a, d));
+        }
+    }
+    best.map(|b| b.0)
+}
+
+/// Parameter along the infinite world axis line through `origin` closest to the mouse ray.
+fn axis_param(
+    eye: [f32; 3],
+    rot: [f32; 3],
+    fov_y_deg: f32,
+    viewport: [f32; 2],
+    mouse: [f32; 2],
+    origin: [f32; 3],
+    axis: usize,
+) -> Option<f32> {
+    let ray = screen_ray(eye, rot, fov_y_deg, viewport, mouse);
+    let mut u = [0.0f32; 3];
+    u[axis.min(2)] = 1.0;
+    let d = ray.dir;
+    let w0 = v_sub(ray.origin, origin);
+    let b = v_dot(d, u);
+    let d1 = v_dot(d, w0);
+    let e = v_dot(u, w0);
+    let denom = 1.0 - b * b;
+    if denom.abs() < 1e-5 {
+        return None;
+    }
+    Some((e - b * d1) / denom)
+}
+
+fn snap_value(v: f32, step: Option<f32>) -> f32 {
+    match step {
+        Some(s) if s > 1e-6 => (v / s).round() * s,
+        _ => v,
+    }
+}
+
+/// Delta along `axis` for a gizmo drag from `start_mouse` to `cur_mouse`.
+/// Units match [`apply_delta`]: metres for Move, radians for Rotate, relative
+/// units for Scale. With `snap_on` the result is quantised to `snap.mov` /
+/// `snap.rot_deg` / `snap.scale`; without snapping the raw delta is returned.
+/// `origin` must stay fixed for the whole drag (captured at press time).
+#[allow(clippy::too_many_arguments)]
+pub fn gizmo_drag_delta(
+    eye: [f32; 3],
+    rot: [f32; 3],
+    fov_y_deg: f32,
+    viewport: [f32; 2],
+    origin: [f32; 3],
+    axis: usize,
+    len: f32,
+    mode: Mode,
+    start_mouse: [f32; 2],
+    cur_mouse: [f32; 2],
+    snap_on: bool,
+    snap: &Snap,
+) -> Option<f32> {
+    let t0 = axis_param(eye, rot, fov_y_deg, viewport, start_mouse, origin, axis)?;
+    let t1 = axis_param(eye, rot, fov_y_deg, viewport, cur_mouse, origin, axis)?;
+    let raw = t1 - t0;
+    let len = len.max(1e-3);
+    Some(match mode {
+        Mode::Move => snap_value(raw, snap_on.then_some(snap.mov)),
+        Mode::Rotate => snap_value(raw / len, snap_on.then_some(snap.rot_deg.to_radians())),
+        Mode::Scale => snap_value(raw / len, snap_on.then_some(snap.scale)),
+    })
+}
+
+/// Intersect a ray with the horizontal plane `y = plane_y`.
+pub fn ray_plane_y(ray: &Ray, plane_y: f32) -> Option<[f32; 3]> {
+    if ray.dir[1].abs() < 1e-6 {
+        return None;
+    }
+    let t = (plane_y - ray.origin[1]) / ray.dir[1];
+    if t <= 0.0 {
+        return None;
+    }
+    Some([
+        ray.origin[0] + ray.dir[0] * t,
+        plane_y,
+        ray.origin[2] + ray.dir[2] * t,
+    ])
+}
+
+// ---------------------------------------------------------------------------
+// Scene hierarchy
+// ---------------------------------------------------------------------------
+
+/// One row of the flattened depth-first scene hierarchy.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HierarchyRow {
+    pub index: usize,
+    pub depth: usize,
+    pub has_children: bool,
+    pub id: String,
+    pub name: String,
+}
+
+/// Depth-first hierarchy order of a scene. Roots (`parent == None` or a
+/// dangling parent reference) come first in node order; orphans and cycles
+/// are appended at depth 0 so every node is listed exactly once.
+pub fn hierarchy(scene: &Scene) -> Vec<HierarchyRow> {
+    let n = scene.nodes.len();
+    let mut parent: Vec<Option<usize>> = vec![None; n];
+    for (i, node) in scene.nodes.iter().enumerate() {
+        if let Some(pid) = node.parent.as_deref() {
+            if let Some(p) = scene.find(pid) {
+                if p != i && p < n {
+                    parent[i] = Some(p);
+                }
+            }
+        }
+    }
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut roots: Vec<usize> = Vec::new();
+    for i in 0..n {
+        match parent[i] {
+            Some(p) => children[p].push(i),
+            None => roots.push(i),
+        }
+    }
+    let mut visited = vec![false; n];
+    let mut order: Vec<(usize, usize)> = Vec::with_capacity(n);
+    let mut stack: Vec<(usize, usize)> = roots.iter().rev().map(|&i| (i, 0usize)).collect();
+    while let Some((i, depth)) = stack.pop() {
+        if visited[i] {
+            continue;
+        }
+        visited[i] = true;
+        order.push((i, depth));
+        for &c in children[i].iter().rev() {
+            if !visited[c] {
+                stack.push((c, depth + 1));
+            }
+        }
+    }
+    // Cycles (no root) and anything unreachable: emit at depth 0.
+    for i in 0..n {
+        if !visited[i] {
+            visited[i] = true;
+            order.push((i, 0));
+        }
+    }
+    order
+        .into_iter()
+        .map(|(index, depth)| {
+            let node = &scene.nodes[index];
+            HierarchyRow {
+                index,
+                depth,
+                has_children: !children[index].is_empty(),
+                id: node.id.clone(),
+                name: node.name.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Next/previous node index in hierarchy order (`step` = +1 / -1, wraps).
+/// A `None` selection moves to the first row (+1) or last row (-1).
+pub fn hierarchy_neighbor(rows: &[HierarchyRow], current: Option<usize>, step: i32) -> Option<usize> {
+    let len = rows.len();
+    if len == 0 {
+        return None;
+    }
+    let pos = current.and_then(|c| rows.iter().position(|r| r.index == c));
+    let next = match pos {
+        Some(p) => (p as i32 + step).rem_euclid(len as i32) as usize,
+        None if step < 0 => len - 1,
+        None => 0,
+    };
+    Some(rows[next].index)
+}
+
+// ---------------------------------------------------------------------------
+// Prefab catalog
+// ---------------------------------------------------------------------------
+
+/// A single-mesh prefab entry from the built-in catalog.
+#[derive(Clone, Copy, Debug)]
+pub struct Prefab {
+    pub key: &'static str,
+    pub name: &'static str,
+    /// Mesh name in `engine_core::Assets` (NEPTUNE procedural meshes).
+    pub mesh: &'static str,
+    /// Material style prefix `K<mat>_<rrggbb>` (parsed by the renderer from the node id).
+    pub style: &'static str,
+    /// Node scale applied to the unit mesh.
+    pub scale: [f32; 3],
+    /// Height of the mesh pivot above the ground contact point (metres).
+    pub lift: f32,
+}
+
+/// Built-in prefab catalog: props that can be dropped into a scene from the editor.
+pub fn builtin_prefabs() -> &'static [Prefab] {
+    static PREFABS: &[Prefab] = &[
+        Prefab { key: "crate", name: "Ящик", mesh: "box", style: "K4_b07a3c", scale: [1.0, 1.0, 1.0], lift: 0.5 },
+        Prefab { key: "barrel", name: "Бочка", mesh: "cyl", style: "K4_3c6e8f", scale: [0.36, 0.5, 0.36], lift: 0.5 },
+        Prefab { key: "pillar", name: "Колонна", mesh: "box", style: "K1_6a6f78", scale: [0.5, 2.5, 0.5], lift: 1.25 },
+        Prefab { key: "lamp_post", name: "Фонарь", mesh: "cyl", style: "K1_2f3a48", scale: [0.08, 2.4, 0.08], lift: 1.2 },
+        Prefab { key: "beacon", name: "Неон-маяк", mesh: "sphere", style: "K3_40e0d0", scale: [0.7, 0.7, 0.7], lift: 1.2 },
+        Prefab { key: "holo_ring", name: "Голо-кольцо", mesh: "torus", style: "K3_ff5ac8", scale: [3.0, 3.0, 3.0], lift: 1.4 },
+        Prefab { key: "cone_marker", name: "Конус-маркер", mesh: "cone", style: "K10_ffb020", scale: [0.35, 0.9, 0.35], lift: 0.45 },
+        Prefab { key: "dome", name: "Купол", mesh: "dome", style: "K2_4a6a8a", scale: [2.0, 1.5, 2.0], lift: 0.0 },
+    ];
+    PREFABS
+}
+
+/// Build a node for `prefab` whose pivot sits at `pos` + `prefab.lift`.
+/// The id follows the renderer's material style convention and is unique in `scene`.
+pub fn prefab_node(prefab: &Prefab, pos: [f32; 3], scene: &Scene) -> Node {
+    let mut k = scene.nodes.len();
+    let id = loop {
+        let id = format!("{}_{}_prefab_{}", prefab.style, prefab.key, k);
+        if !scene.nodes.iter().any(|n| n.id == id) {
+            break id;
+        }
+        k += 1;
+    };
+    Node {
+        id,
+        name: prefab.key.to_string(),
+        parent: None,
+        t: [pos[0], pos[1] + prefab.lift, pos[2]],
+        r: [0.0; 3],
+        s: prefab.scale,
+        mesh: Some(prefab.mesh.to_string()),
+        mesh_ref: None,
+        skin: None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scene file watcher (hot reload)
+// ---------------------------------------------------------------------------
+
+/// Watches a scene file for external edits: [`SceneWatcher::poll`] returns
+/// `true` once per change of size or modification time.
+#[derive(Clone, Debug)]
+pub struct SceneWatcher {
+    pub path: PathBuf,
+    stamp: Option<(u64, SystemTime)>,
+}
+
+impl SceneWatcher {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        let mut w = Self {
+            path: path.into(),
+            stamp: None,
+        };
+        w.arm();
+        w
+    }
+
+    fn read_stamp(path: &Path) -> Option<(u64, SystemTime)> {
+        std::fs::metadata(path)
+            .ok()
+            .and_then(|m| m.modified().ok().map(|t| (m.len(), t)))
+    }
+
+    /// Remember the current file state without reporting it as a change.
+    pub fn arm(&mut self) {
+        self.stamp = Self::read_stamp(&self.path);
+    }
+
+    pub fn poll(&mut self) -> bool {
+        let now = Self::read_stamp(&self.path);
+        let changed = now.is_some() && now != self.stamp;
+        if now != self.stamp {
+            self.stamp = now;
+        }
+        changed
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -979,5 +1365,167 @@ mod tests {
         cam.sync_to_scene(&mut scene);
         assert_eq!(scene.nodes[0].t, cam.pos);
         assert_eq!(scene.nodes[0].r, cam.rotation());
+    }
+
+    #[test]
+    fn projection_gizmo_pick_and_drag() {
+        let eye = [0.0, 0.0, 10.0];
+        let rot = [0.0, 0.0, 0.0];
+        let view = [1280.0, 720.0];
+        let origin = [0.0, 0.0, 0.0];
+        let len = 2.0;
+        // Origin projects to the viewport centre; the +X tip to the right of it.
+        let o = project_screen(eye, rot, 60.0, view, origin).expect("origin");
+        assert!((o[0] - 640.0).abs() < 0.5 && (o[1] - 360.0).abs() < 0.5, "origin: {:?}", o);
+        let tips = gizmo_axes(origin, len);
+        let tx = project_screen(eye, rot, 60.0, view, tips[0]).expect("x tip");
+        assert!(tx[0] > o[0] + 50.0, "X tip must be right of origin: {:?}", tx);
+        // Projection and screen_ray are consistent: the ray through the tip passes it.
+        let r = screen_ray(eye, rot, 60.0, view, tx);
+        assert!(v_len(v_cross(v_sub(tips[0], r.origin), r.dir)) < 1e-3);
+        // Picking along the X handle returns axis 0; far away returns None.
+        let mid = [(o[0] + tx[0]) * 0.5, o[1]];
+        assert_eq!(gizmo_pick(eye, rot, 60.0, view, mid, origin, len, 14.0), Some(0));
+        assert_eq!(gizmo_pick(eye, rot, 60.0, view, [5.0, 5.0], origin, len, 14.0), None);
+        // Dragging from origin to the X tip moves by `len` metres (snap 0.5 -> 2.0).
+        let snap = Snap::default();
+        let d = gizmo_drag_delta(eye, rot, 60.0, view, origin, 0, len, Mode::Move, o, tx, true, &snap)
+            .expect("drag delta");
+        assert!((d - 2.0).abs() < 1e-3, "move delta: {}", d);
+        // Snap off returns the raw ~2.0; a quarter-way drag snaps to 0.5.
+        let quarter = [o[0] + (tx[0] - o[0]) * 0.25, o[1]];
+        let d_snap = gizmo_drag_delta(eye, rot, 60.0, view, origin, 0, len, Mode::Move, o, quarter, true, &snap).unwrap();
+        assert!((d_snap - 0.5).abs() < 1e-3, "quarter snapped: {}", d_snap);
+        let d_raw = gizmo_drag_delta(eye, rot, 60.0, view, origin, 0, len, Mode::Move, o, quarter, false, &snap).unwrap();
+        assert!(d_raw > 0.4 && d_raw < 0.6, "quarter raw: {}", d_raw);
+        // Rotate drag of one full axis length = 1 rad, snapped to 15 deg.
+        let d_rot = gizmo_drag_delta(eye, rot, 60.0, view, origin, 0, len, Mode::Rotate, o, tx, true, &snap).unwrap();
+        let step = 15f32.to_radians();
+        assert!((d_rot - (1.0f32 / step).round() * step).abs() < 1e-3, "rotate delta: {}", d_rot);
+        // Scale drag: 2.0 / len = 1.0 relative, snapped to 0.1.
+        let d_scl = gizmo_drag_delta(eye, rot, 60.0, view, origin, 0, len, Mode::Scale, o, tx, true, &snap).unwrap();
+        assert!((d_scl - 1.0).abs() < 1e-3, "scale delta: {}", d_scl);
+        // ray_plane_y: camera above the ground looking down-forward.
+        let down = Ray { origin: [0.0, 4.0, 0.0], dir: v_norm([0.0, -1.0, 1.0]) };
+        let hit = ray_plane_y(&down, 0.0).expect("plane hit");
+        assert!((hit[1]).abs() < 1e-6 && (hit[2] - 4.0).abs() < 1e-4, "plane hit: {:?}", hit);
+        assert!(ray_plane_y(&Ray { origin: [0.0, 4.0, 0.0], dir: [0.0, 1.0, 0.0] }, 0.0).is_none());
+    }
+
+    #[test]
+    fn hierarchy_order_and_neighbor() {
+        let mut group = node("group", None, [0.0; 3]);
+        group.parent = Some("root".to_string());
+        let mut child = node("child", Some("cube"), [1.0, 0.0, 0.0]);
+        child.parent = Some("group".to_string());
+        let mut orphan = node("orphan", None, [0.0; 3]);
+        orphan.parent = Some("ghost".to_string());
+        let mut a = node("a", None, [0.0; 3]);
+        a.parent = Some("b".to_string());
+        let mut b = node("b", None, [0.0; 3]);
+        b.parent = Some("a".to_string());
+        let scene = Scene::from_nodes(vec![
+            node("root", None, [0.0; 3]),
+            group,
+            node("solo", Some("cube"), [0.0, 0.0, 2.0]),
+            child,
+            orphan,
+            a,
+            b,
+        ]);
+        let rows = hierarchy(&scene);
+        assert_eq!(rows.len(), scene.nodes.len(), "every node must be listed once");
+        let unique: std::collections::HashSet<usize> = rows.iter().map(|r| r.index).collect();
+        assert_eq!(unique.len(), scene.nodes.len());
+        // root > group > child, plus solo at depth 0.
+        let pos = |id: &str| rows.iter().position(|r| r.id == id).unwrap_or_else(|| panic!("no row {}", id));
+        assert!(pos("root") < pos("group") && pos("group") < pos("child"), "DFS order broken");
+        assert_eq!(rows[pos("root")].depth, 0);
+        assert!(rows[pos("root")].has_children);
+        assert_eq!(rows[pos("group")].depth, 1);
+        assert!(rows[pos("group")].has_children);
+        assert_eq!(rows[pos("child")].depth, 2);
+        assert!(!rows[pos("child")].has_children);
+        assert_eq!(rows[pos("solo")].depth, 0);
+        // Orphan and cycle nodes are still listed (at depth 0).
+        assert_eq!(rows[pos("orphan")].depth, 0);
+        assert!(rows.iter().any(|r| r.id == "a") && rows.iter().any(|r| r.id == "b"));
+        // Neighbour walking wraps; None goes to first/last.
+        let first = rows[0].index;
+        let second = rows[1].index;
+        let last = rows[rows.len() - 1].index;
+        assert_eq!(hierarchy_neighbor(&rows, None, 1), Some(first));
+        assert_eq!(hierarchy_neighbor(&rows, None, -1), Some(last));
+        assert_eq!(hierarchy_neighbor(&rows, Some(first), 1), Some(second));
+        assert_eq!(hierarchy_neighbor(&rows, Some(first), -1), Some(last));
+        assert_eq!(hierarchy_neighbor(&[], None, 1), None);
+    }
+
+    #[test]
+    fn prefab_catalog_and_add() {
+        let prefs = builtin_prefabs();
+        assert!(prefs.len() >= 6, "catalog too small: {}", prefs.len());
+        let mut keys: Vec<&str> = prefs.iter().map(|p| p.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), prefs.len(), "duplicate prefab keys");
+        for p in prefs {
+            assert!(p.style.starts_with('K'), "style must be a K<mat>_<rrggbb> prefix: {}", p.style);
+            assert!(p.lift >= 0.0);
+        }
+        let mut scene = scene_with_cubes();
+        let mut ed = EditorState::new();
+        let n0 = scene.nodes.len();
+        let p = &prefs[0];
+        let idx = ed.add_prefab(&mut scene, p, [3.0, 0.0, -2.0]);
+        assert_eq!(idx, n0);
+        assert_eq!(scene.nodes.len(), n0 + 1);
+        assert_eq!(ed.selected, Some(idx));
+        let node = &scene.nodes[idx];
+        assert_eq!(node.mesh.as_deref(), Some(p.mesh));
+        assert_eq!(node.name, p.key);
+        assert_eq!(node.id, format!("{}_{}_prefab_{}", p.style, p.key, n0));
+        assert!((node.t[0] - 3.0).abs() < 1e-5 && (node.t[1] - p.lift).abs() < 1e-5 && (node.t[2] + 2.0).abs() < 1e-5);
+        assert_eq!(node.s, p.scale);
+        // Second placement gets a unique id.
+        let idx2 = ed.add_prefab(&mut scene, p, [3.0, 0.0, -2.0]);
+        assert_ne!(scene.nodes[idx].id, scene.nodes[idx2].id);
+        // Undo removes the second, undo again removes the first; redo restores one.
+        assert_eq!(ed.undo(&mut scene), None);
+        assert_eq!(scene.nodes.len(), n0 + 1);
+        assert_eq!(scene.nodes[n0].id, format!("{}_{}_prefab_{}", p.style, p.key, n0));
+        assert_eq!(ed.undo(&mut scene), None);
+        assert_eq!(scene.nodes.len(), n0);
+        assert!(ed.redo(&mut scene).is_some());
+        assert_eq!(scene.nodes.len(), n0 + 1);
+        ed.reset_history();
+        assert!(!ed.can_undo() && !ed.can_redo());
+        assert_eq!(ed.selected, None);
+        assert!(!ed.dirty);
+    }
+
+    #[test]
+    fn watcher_detects_external_edits() {
+        let dir = std::env::temp_dir().join("kenga_scene_editor_watch_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("scene.json");
+        std::fs::write(&path, "[]").unwrap();
+        let mut w = SceneWatcher::new(&path);
+        assert!(!w.poll(), "fresh watcher must not report a change");
+        // Same-size rewrite may share an mtime tick; a longer file always changes the stamp.
+        std::fs::write(&path, "[{\"id\":\"a\"}]").unwrap();
+        assert!(w.poll(), "size change must be detected");
+        assert!(!w.poll(), "poll must fire once per change");
+        // Re-arm after own save: no change reported.
+        std::fs::write(&path, "[{\"id\":\"a\"},{\"id\":\"b\"}]").unwrap();
+        w.arm();
+        assert!(!w.poll());
+        // Missing file is not a change; it reappears later as a change.
+        std::fs::remove_file(&path).unwrap();
+        assert!(!w.poll());
+        std::fs::write(&path, "[{\"id\":\"c\"}]").unwrap();
+        assert!(w.poll(), "recreated file must be detected");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
