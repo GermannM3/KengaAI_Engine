@@ -4,7 +4,7 @@
 
 На этих крейтах построена и выпущена игра **NEPTUNE: BELOW ZERO** (открытый мир, Windows x64): 22-костные персонажи, процедурные районы, HDR-рендер, ragdoll-физика, разрушаемые объекты, входимые интерьеры.
 
-Репозиторий: <https://github.com/GermannM3/KengaAI_Engine> · Лицензия: MIT
+Репозиторий: <https://github.com/GermannM3/KengaAI_Engine> · Лицензия: MIT · CI: ![CI](https://github.com/GermannM3/KengaAI_Engine/actions/workflows/ci.yml/badge.svg)
 
 ## Требования
 
@@ -15,10 +15,23 @@
 ## Быстрый старт
 
 ```bash
-cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu -p kengai_physics
-cargo test  -p kengai_physics          # 10 unit-тестов физики
-cargo test  -p renderer_gpu            # базис камеры (yaw+pitch без крена/переворота)
+cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu \
+            -p kengai_physics -p scene_editor -p animation -p kengai_cloth
+cargo test  -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth
+cargo run --release -p hello_kenga --offline -- hello_kenga.ppm   # первый кадр: сцена → PPM (GPU/CPU)
 ```
+
+## Документация
+
+- [`docs/README.md`](docs/README.md) — индекс документации;
+- [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md) — быстрый старт, первый проект, тесты;
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — карта крейтов, сцена, конвейер рендера, физика, анимация, ткань, редактор, платформы;
+- [`docs/COOKBOOK.md`](docs/COOKBOOK.md) — рецепты кода (сцена, GLB, кадр, свет/SSAO/LOD, физика, анимация, ткань, редактор, JSON);
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — честный статус относительно Unity-пробелов (что сделано, что осталось);
+- [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) — сборка, тесты, стиль, коммиты;
+- [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — история изменений движка;
+- минимальный пример: [`demos/hello_kenga`](demos/hello_kenga/src/main.rs) (сцена в коде → кадр 1280×720 с точечным светом, SSAO и CPU-фолбэком);
+- CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (check основных крейтов + unit-тесты + сборка примеров).
 
 Подключение в новом проекте (пути относительно папки движка):
 
@@ -56,8 +69,7 @@ bytemuck = { version = "1", features = ["derive"] }
 |---|---|
 | `crates/engine_ecs`, `crates/script_rhai`, `crates/input` | Компилируются (`cargo check`). |
 | `crates/audio_rodio`, `crates/physics_rapier`, `crates/renderer_wgpu` | Устаревшие версии (написаны под старые API `rodio`/`rapier3d`/`wgpu 0.20`); требуют миграции на актуальные зависимости workspace. В NEPTUNE не используются (вместо них — `kengai_physics` и `renderer_gpu`). |
-| `demos/engine_soft_demo`, `demos/kengaquest`, `demos/ecs_bench` | Компилируются (`cargo check`). |
-| `demos/render_offscreen` | В `Cargo.toml` не хватает зависимостей (`image`, `serde`, `serde_json`) — требует починки. |
+| `demos/hello_kenga`, `demos/engine_soft_demo`, `demos/kengaquest`, `demos/ecs_bench`, `demos/render_offscreen` | Компилируются (`cargo check`); `hello_kenga` — минимальный пример для нового проекта, `render_offscreen` — CPU-рендер сцены в PNG. |
 
 ## Пример: физика (`kengai_physics`)
 
@@ -119,13 +131,17 @@ render_scene_argb_over(&scene, &assets, w, h, /*ssaa*/ 2, &background, &mut out,
 - `kengai_physics`: новый крейт — собственная физика вместо `physics_rapier`.
 - `scene_editor` (фаза 27): новый крейт — ядро встроенного редактора сцен (камера, пикинг лучом, трансформации с привязкой, undo/redo, дубль/удаление, строгая загрузка/сохранение JSON сцены). Хост-интерфейс (F2 / `--editor`) живёт в игре.
 - `animation` и `kengai_cloth` (фаза 28): новые крейты — рантайм скелетной анимации (сэмплирование, кроссфейд-микшер, граф состояний) и verlet-ткань (сетка с ограничениями, ветром, коллайдерами и генерацией меша). `renderer_gpu::update_mesh(name, mesh)` переиспользует буферы через `write_buffer` для динамических мешей.
+- Экосистема (фаза 29): `docs/` (старт, архитектура, cookbook, roadmap, contributing, changelog), минимальный пример `demos/hello_kenga`, починен `demos/render_offscreen` (`image`/`serde`/`serde_json`), CI `.github/workflows/ci.yml`, README с разделом «Документация».
 
 ## Структура репозитория
 
 - `crates/` — крейты движка (см. таблицы выше)
-- `demos/` — примеры: `kengaquest` (мини-игра на `engine_core` + `renderer_soft`), `engine_soft_demo`, `ecs_bench`, `render_offscreen`
+- `docs/` — документация: старт, архитектура, cookbook, roadmap, contributing, changelog
+- `demos/hello_kenga` — минимальный пример (основа для нового проекта: `docs/GETTING_STARTED.md`)
+- `demos/` — другие примеры: `kengaquest` (мини-игра на `engine_core` + `renderer_soft`), `engine_soft_demo`, `ecs_bench`, `render_offscreen`
+- `.github/workflows/ci.yml` — CI: check + unit-тесты логических крейтов + сборка примеров
 - `studio/` — нативное приложение-редактор (`kenga_studio`, `wry`/`tao`)
-- `assets/`, `docs/`, `screenshots/` — ресурсы и материалы
+- `assets/`, `screenshots/` — ресурсы и материалы
 - `app/`, `components/`, `public/`, `styles/` — веб-витрина движка (Next.js)
 
 ## Лицензия

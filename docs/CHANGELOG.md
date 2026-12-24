@@ -1,0 +1,62 @@
+# Changelog движка KengaAI Engine
+
+## Не выпущено (фаза 29 — экосистема и документация)
+
+- `docs/`: `README.md` (индекс), `GETTING_STARTED.md`, `ARCHITECTURE.md`, `COOKBOOK.md`,
+  `ROADMAP.md`, `CONTRIBUTING.md`, этот `CHANGELOG.md`.
+- `demos/hello_kenga`: минимальный пример (сцена в коде → кадр 1280×720 через `renderer_gpu`
+  с точечным светом и SSAO, CPU-фолбэк `renderer_soft`, запись PPM). Проверен запуском.
+- `demos/render_offscreen`: добавлены недостающие зависимости (`image`, `serde`, `serde_json`) —
+  снова компилируется (`cargo check -p render_offscreen`).
+- `.github/workflows/ci.yml`: check основных крейтов + unit-тесты логических крейтов + сборка
+  примеров.
+- README: раздел «Документация», обновлённые команды быстрого старта и структура репозитория.
+
+## f5ee56d — фаза 28: анимация, ткань, динамические меши
+
+- `crates/animation` (новый): `sample_keys`, `clip_length`, `smoothstep`, `blend_trs`, `eval_clip`,
+  `ClipInstance`, `Mixer` (кроссфейд), `AnimGraph` (триггеры, `exit_time`, `"*"`), `scene_index`,
+  `scene_base`, `apply_pose`; 5 unit-тестов.
+- `crates/cloth` (`kengai_cloth`, новый): verlet-сетка (якоря, структурные/мягкие диагональные и
+  изгибные связи, гравитация, ветер, сферы-коллайдеры, пол, NaN-самовосстановление), `mesh()`;
+  3 unit-теста.
+- `renderer_gpu::update_mesh(name, mesh)` + `pack_mesh`: переиспользование VB/IB через
+  `write_buffer` для динамических мешей.
+
+## a3bf323 — фаза 27: ядро редактора сцен
+
+- `crates/scene_editor` (новый): `FlyCamera`, `EditorState` (режимы Move/Rotate/Scale, привязка,
+  undo/redo `Op::Transform/Add/Remove`, дубль/удаление), пикинг `pick`/`pick_ray`/`screen_ray`
+  по локальному AABB меша, `save_scene`/`load_scene`/`parse_scene_json`/`validate_nodes`
+  (строгий JSON без паник; повторяющиеся id в группах пропов допускаются); 5 unit-тестов.
+
+## e1e3f63 / f5f1481 — фаза 26: свет, SSAO, LOD
+
+- `renderer_gpu`: `PointLight` + `GpuConfig::point_lights` (до 16 источников, диффуз+блик,
+  квадратичное затухание), depth-only SSAO в `post.wgsl` (10 тапов, `inv_view_proj`, параметры
+  `ssao`/`ssao_radius`), LOD-отсечение мелких инстансов (`lod_cull`, `last_lod_culled`),
+  `FrameUbo` 864 байта; unit-тесты `matrix_inverse_roundtrip_and_unproject`,
+  `frame_ubo_layout_matches_wgsl`.
+
+## 38e9114 — пропуск узлов с нулевым масштабом
+
+- `renderer_gpu` пропускает инстансы с `s = [0,0,0]` (скрытые оружия, спящие оболочки боссов).
+
+## e948a45 — камера и блит UI
+
+- `renderer_gpu`: порядок поворотов камеры pitch→yaw (`apply_rot`), `UiBlit::draw` вписывает
+  кадр 1280×720 в любой surface без растяжения/обрезки.
+
+## 144992a — лицензия MIT
+
+## 0072a15 — интеграция улучшений NEPTUNE: BELOW ZERO
+
+- `engine_core`: `Node.skin`, `Scene::skin_roots`/`skin_palettes`, `Mesh::joints`/`weights`,
+  `Scene::from_nodes`, оценка размера меша со скиннингом.
+- `renderer_soft 0.2.0`: LUT sRGB, `RenderConfig`, `render_scene_argb_over`.
+- `asset_gltf`: скелеты и веса вершин (`LoadedJoint`, `LoadedSkin`, `GltfPart`).
+- `kengai_physics`: собственная физика (SAT, импульсы, сочленения с разрывом, события).
+
+## 0774be0 — начальная публикация крейтов
+
+- `engine_core`, `renderer_soft`, `renderer_gpu`, `asset_gltf`, `kengai_physics` + README.

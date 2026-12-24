@@ -1,0 +1,134 @@
+# Cookbook: рецепты кода
+
+Все примеры компилируются в составе workspace-крейтов; полный рабочий минимум —
+[`demos/hello_kenga`](../demos/hello_kenga/src/main.rs).
+
+## 1. Сцена из кода и один кадр
+
+```rust
+use engine_core::{Assets, Node, Scene};
+use renderer_gpu::{GpuConfig, GpuRenderer, PointLight, OUT_W, OUT_H};
+
+let mut assets = Assets::default();
+assets.meshes.insert("cube".into(), cube_mesh()); // Mesh { positions, indices, normals, uvs, .. }
+
+let scene = Scene::from_nodes(vec![
+    Node { id: "root".into(), name: "root".into(), parent: None, t: [0.0; 3], r: [0.0; 3],
+           s: [1.0; 3], mesh: None, mesh_ref: None, skin: None },
+    Node { id: "camera".into(), name: "camera".into(), parent: None, t: [4.0, 3.0, 6.0],
+           r: [-0.39, 0.588, 0.0], s: [1.0; 3], mesh: None, mesh_ref: None, skin: None },
+    Node { id: "light".into(), name: "light".into(), parent: None, t: [0.0, 30.0, 0.0],
+           r: [-0.8, 0.5, 0.0], s: [1.0; 3], mesh: None, mesh_ref: None, skin: None },
+    Node { id: "K1_d06030_cube_1".into(), name: "cube".into(), parent: None, t: [0.0, 0.4, 0.0],
+           r: [0.0, 0.6, 0.0], s: [1.4; 3], mesh: Some("cube".into()), mesh_ref: None, skin: None },
+]);
+
+let sky_pixels = vec![0xFF20_3A5Au32; (OUT_W * OUT_H) as usize];
+let cfg = GpuConfig::default();
+let mut gpu = GpuRenderer::new()?;
+let frame_argb: &[u32] = gpu.render(&scene, &assets, /*district*/ 0, &sky_pixels, &cfg)?;
+```
+
+Стиль материала задаётся в `Node.id`: `K<mat>_<rrggbb>_<name>_<uid>` (материалы 0–15: палуба,
+корпус, стекло, неон, дорога, эмиссия, ткань, металл и т.д.).
+
+## 2. Загрузка GLB/GLTF
+
+```rust
+let loaded = asset_gltf::load_gltf_from_path("model.glb")?;
+for (name, mesh) in loaded.meshes { assets.meshes.insert(name, mesh); }
+for (i, part) in loaded.parts.iter().enumerate() {
+    // part.mesh — ключ в loaded.meshes, part.material / base_color / metallic / roughness
+}
+```
+
+Скелеты: `loaded.skins` (`joints`, `inverse_binds`) — см. как это делает игра NEPTUNE
+(`models.rs`, `world.rs`: `add_gltf_skinned`, палитра костей в `Scene::skin_palettes`).
+
+## 3. Свет, SSAO, LOD, динамический меш
+
+```rust
+let cfg = GpuConfig {
+    point_lights: vec![PointLight { pos: [1.6, 1.6, 1.3], color: [0.4, 0.95, 1.0], intensity: 6.0, radius: 8.0 }],
+    ssao: 0.55,          // 0 = выключить
+    ssao_radius: 0.85,   // метры
+    lod_cull: true,
+    ..GpuConfig::default()
+};
+// Динамическая геометрия (ткань и т.п.): topology постоянна — буферы переиспользуются.
+gpu.update_mesh("cloak", &cloth.mesh());
+```
+
+## 4. Физика: ящик на плоскости и ragdoll-сустав
+
+```rust
+use kengai_physics::{Body, BodyKind, PhysicsWorld, Shape, V3};
+let mut world = PhysicsWorld::new();
+world.add_plane(V3::new(0.0, 1.0, 0.0), 0.0);
+let cube = world.add_body(
+    Body::new(BodyKind::Dynamic, Shape::Box { half: V3::new(0.5, 0.5, 0.5) }, V3::new(0.0, 3.0, 0.0))
+        .with_mass(2.0).with_restitution(0.2).with_friction(0.6),
+);
+world.step(1.0 / 60.0);
+// Сочленение с порогом разрыва:
+let j = world.add_ball_joint(a, b, anchor_a, anchor_b, /*break_impulse*/ 12.0);
+```
+
+## 5. Анимация: клип, кроссфейд, граф состояний
+
+```rust
+use animation::{AnimGraph, AnimPath, AnimationClip, AnimationTrack, BlendMode, KeyframeVec3};
+let clip = |keys: Vec<KeyframeVec3>| AnimationClip {
+    name: "clip".into(), length: 1.0, looping: true,
+    tracks: vec![AnimationTrack { node_id: "arm".into(), path: AnimPath::T, mode: BlendMode::Set, keys }],
+};
+let mut graph = AnimGraph::new("idle", clip(vec![KeyframeVec3 { t: 0.0, v: [0.0; 3] }]), true, 1.0);
+graph.add_state("run", clip(vec![KeyframeVec3 { t: 0.0, v: [2.0, 0.0, 0.0] }]), true, 1.0);
+graph.add_transition("idle", "run", /*fade*/ 0.25, /*exit_time*/ None, /*trigger*/ Some("go"));
+
+graph.set_trigger("go");
+graph.update(dt);                       // -> Some(("idle", "run")) уже с кроссфейдом
+let index = animation::scene_index(&scene);
+let base = animation::scene_base(&scene);
+let pose = graph.sample(&base, &index);
+animation::apply_pose(&mut scene, &index, &pose);
+```
+
+## 6. Ткань
+
+```rust
+use kengai_cloth::{Cloth, ClothConfig};
+let mut cloth = Cloth::new(ClothConfig::default()); // 7×10, spacing 0.085
+let anchors: Vec<[f32; 3]> = /* точки на плечах */;
+cloth.step(dt, &anchors, /*wind*/ [0.6, 0.0, 0.2], &[/*(center, radius)*/ ([0.0, 1.0, 0.0], 0.34)], /*floor*/ 0.03);
+let mesh = cloth.mesh();
+```
+
+## 7. Редактор сцен и JSON
+
+```rust
+use scene_editor::{EditorState, FlyCamera, Mode};
+
+let mut ed = EditorState::new();
+ed.snap_on = true;                                  // 0.5 м / 15° / 0.1
+let hit = ed.pick(&scene, &assets, cam_eye, cam_rot, 60.0, [1280.0, 720.0], [mx, my]);
+if let Some(i) = hit { ed.selected = Some(i); }
+ed.snap_step_selected(&mut scene, Mode::Move, /*axis X*/ 0, /*dir*/ 1.0);
+let _ = ed.undo(&mut scene);
+let n = scene_editor::save_scene(&scene, "saves/scene.json")?;
+let _ = scene_editor::load_scene(&mut scene, "saves/scene.json")?;
+```
+
+`FlyCamera { pos, yaw, pitch, speed }` — `look(dx, dy, sens)`, `advance(fwd, strafe, up, fast, dt)`,
+`sync_to_scene(&mut scene)` пишет узел `camera`.
+
+## 8. Платформенный слой
+
+```rust
+// В игре (platform.rs): динамическая загрузка XInput/Steam API с заглушками для не-Windows.
+let lib = platform::load_library("xinput1_4.dll");        // null на не-Windows / если DLL нет
+if !lib.is_null() {
+    let p = unsafe { platform::proc_address(lib, "XInputGetState") };
+    // transmute к fn-указателю и вызов...
+}
+```

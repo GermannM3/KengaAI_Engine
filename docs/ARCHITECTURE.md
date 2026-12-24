@@ -1,0 +1,91 @@
+# Архитектура
+
+## Карта крейтов
+
+```
+engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationClip, Assets, AssetRegistry, 2D-физика
+   ▲   ▲   ▲
+   │   │   └── kengai_physics  — детерминированная 3D-физика твёрдых тел (SAT, импульсы, ragdoll)
+   │   └────── asset_gltf      — GLB/GLTF: меши, скелеты (joints/weights/inverse binds), материалы
+   ├────────── renderer_gpu    — HDR GPU-рендер (wgpu 29) + offscreen readback + UiBlit
+   ├────────── renderer_soft   — CPU-растеризатор (фолбэк), LUT sRGB, туман
+   ├────────── animation       — сэмплирование клипов, ClipInstance, Mixer (кроссфейд), AnimGraph
+   ├────────── kengai_cloth    — verlet-сетка ткани, коллайдеры/ветер, генерация Mesh
+   └────────── scene_editor    — FlyCamera, пикинг, Move/Rotate/Scale, undo/redo, JSON сцен
+```
+
+## Модель сцены (`engine_core`)
+
+- `Scene { nodes: Vec<Node>, animations, skin_roots, skin_palettes }` — плоский список узлов;
+  иерархия через `Node.parent: Option<String>` (id родителя), индексы пересобираются
+  `Scene::rebuild_indices()`. `world_matrices()` считает мировые матрицы с кэшем.
+- `Node { id, name, parent, t, r, s, mesh, mesh_ref, skin }`: поворот — эйлеры `[pitch, yaw, roll]`
+  (композиция `rz * ry * rx`, как в рендере); `mesh` — имя меша в `Assets::meshes`.
+- **Стили материалов** кодируются в `id` узла: `K<mat>_<rrggbb>_<name>_<uid>` (или `G…`/`M…`) —
+  рендер парсит материал и цвет из id (процедурные материалы 0–15 в шейдере).
+- `Assets { meshes: HashMap<String, Mesh> }`: `Mesh { positions, indices, normals, uvs, joints, weights }`.
+- `Scene::to_json_string` / `load_json_str` / `validate` — сериализация и проверка графа.
+
+## Конвейер `renderer_gpu`
+
+1. **Shadow map** (2048², Depth32Float): ортопроекция вокруг `GpuConfig::shadow_center`.
+2. **Forward HDR-проход** (Rgba16Float + depth):
+   - небо (атлас 1280×720, отдельный `sky_layout`/`sky_pl`);
+   - инстансы: батчи по имени меша, скиннинг LBS (4 кости на вершину, палитра в storage-буфере);
+   - фрагментный шейдер: текстурные массивы albedo/normal/ORM (16 слоёв), планарные UV или
+     mesh-UV, PBR-подобное затенение, тени PCF 3×3, до 16 динамических точечных источников
+     (`GpuConfig::point_lights`), эмиссия, rim, туман;
+   - отсечения: `cull_distance`, скрытые узлы (`s = 0`), LOD-отсечение мелких инстансов
+     (`lod_cull`: радиус < 0.09 м на > 48 м, < 0.20 м на > 85 м).
+3. **Post**: `fs_final` — сглаживание 4 тапами, depth-only SSAO (10 тапов, реконструкция мира
+   через `inv_view_proj`, параметры `ssao`/`ssao_radius`), bloom, ACES, виньетка; вывод в
+   Bgra8UnormSrgb и readback в `u32` ARGB-пиксели.
+4. **Динамические меши:** `GpuRenderer::update_mesh(name, &Mesh)` переиспользует VB/IB через
+   `queue.write_buffer` (например, ткань); `UiBlit` рисует кадр 1280×720 в любой surface с
+   сохранением 16:9.
+
+Uniform-кадр `FrameUbo` (864 байта): `view_proj`, `light_vp`, `cam_pos/time`, `sun_dir/intensity`,
+`sun_color/shadow`, `ambient_top/bot`, `fog_color/near`, `fog_params` (far/exposure/bloom/vignette),
+`viewport`, `inv_view_proj`, `post_params` (SSAO), `light_meta`, `light_pos[16]`, `light_col[16]`.
+
+## Физика (`kengai_physics`)
+
+- Формы: `Sphere`, `Box` (OBB), `Capsule`, `Plane`; SAT + мультиконтакт, последовательные импульсы
+  (8 итераций), трение, демпфирование, сон, кинематические тела.
+- Шаровые сочленения с порогом разрыва (`add_ball_joint` → `broken_joints`) — ragdoll, отрыв
+  конечностей; события контактов/разрывов; детерминизм (без случайности, кроме инициатора).
+
+## Анимация (`animation`)
+
+`AnimationClip` (дорожки `T/R/S`, режимы `Set`/`Add`, ключи `KeyframeVec3`) → `ClipInstance`
+(время/скорость/цикл) → `Mixer` (текущий клип + исходящий для кроссфейда, вес smoothstep) →
+`AnimGraph` (состояния, переходы по триггеру и/или `exit_time`, `"*"` — из любого состояния) →
+`sample(base, index)` → `apply_pose(scene, index, pose)`.
+
+## Ткань (`kengai_cloth`)
+
+Verlet-сетка `cols × rows`: верхний ряд закреплён на якорях; структурные связи, мягкие диагонали
+и изгиб; гравитация, демпфирование, ветер с турбулентностью, сферические коллайдеры, пол,
+ограничение шага, самовосстановление после NaN. `mesh()` возвращает `Mesh` для рендера
+(обновляется через `renderer_gpu::update_mesh`).
+
+## Редактор сцен (`scene_editor`)
+
+`FlyCamera` (WASD/QE + обзор, повороты как в рендере), `EditorState` (`mode`, `snap`, `selected`,
+`dirty`, история `Op::Transform/Add/Remove`), `pick`/`pick_ray`/`screen_ray` (луч против локального
+AABB меша), `duplicate_selected`/`delete_selected`, `save_scene`/`load_scene` (строгий JSON без
+паник; повторяющиеся id в группах пропов допускаются). UI-хост (окно, оверлей, горячие клавиши)
+живёт в игре.
+
+## Платформы
+
+- `platform`-подход: динамическая загрузка нативных библиотек (`LoadLibraryW`/`GetProcAddress` на
+  Windows, заглушки на других ОС), `os_name()`, `has_dynamic_loading()`.
+- Аудио (winmm), Steam API и перенаправление лога имеют `cfg(not(windows))`-заглушки; нативная
+  Linux-сборка требует Linux-машины и замены XInput → evdev/SDL, winmm → ALSA и т.п.
+
+## Ограничения текущей версии
+
+См. [ROADMAP.md](ROADMAP.md): нет импорта glTF-анимаций, gizmo мышью/иерархии/каталога префабов
+в редакторе, SSR/частиц/декалей/воды как систем движка, консолей и мобильных платформ;
+точечные источники без теней; SSAO depth-only.
