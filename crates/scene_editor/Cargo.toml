@@ -1,0 +1,12 @@
+[package]
+name = "scene_editor"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Scene editor core for Kenga engine: free-fly camera, ray picking, transform/duplicate/delete with undo/redo, strict scene JSON save/load"
+
+[dependencies]
+engine_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
