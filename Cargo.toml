@@ -13,6 +13,8 @@ members = [
     "crates/input",
     "crates/kengai_physics",
     "crates/scene_editor",
+    "crates/cloth",
+    "crates/animation",
     "studio",
     "demos/kengaquest",
     "demos/engine_soft_demo",

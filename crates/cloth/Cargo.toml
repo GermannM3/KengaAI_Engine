@@ -1,0 +1,10 @@
+[package]
+name = "kengai_cloth"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "KengaAI Cloth: verlet cloth grid with distance constraints, wind and sphere colliders; builds engine_core meshes"
+
+[dependencies]
+engine_core.workspace = true

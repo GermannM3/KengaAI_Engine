@@ -1206,7 +1206,7 @@ impl GpuRenderer {
         self.internal = (w, h);
     }
 
-    fn upload_mesh(&self, mesh: &Mesh) -> Option<GpuMesh> {
+    fn pack_mesh(mesh: &Mesh) -> Option<(Vec<GpuVertex>, Vec<u32>, f32)> {
         if mesh.positions.is_empty() || mesh.indices.is_empty() {
             return None;
         }
@@ -1227,30 +1227,77 @@ impl GpuRenderer {
         for t in &mesh.indices {
             indices.extend_from_slice(&[t[0], t[1], t[2]]);
         }
+        let mut radius = 0.0f32;
+        for p in &mesh.positions {
+            radius = radius.max((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt());
+        }
+        Some((verts, indices, radius))
+    }
+
+    fn upload_mesh(&self, mesh: &Mesh) -> Option<GpuMesh> {
+        let (verts, indices, radius) = Self::pack_mesh(mesh)?;
         let vb = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("neptune_vb"),
                 contents: bytemuck::cast_slice(&verts),
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
         let ib = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("neptune_ib"),
                 contents: bytemuck::cast_slice(&indices),
-                usage: wgpu::BufferUsages::INDEX,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
             });
-        let mut radius = 0.0f32;
-        for p in &mesh.positions {
-            radius = radius.max((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt());
-        }
         Some(GpuMesh {
             vb,
             ib,
             index_count: indices.len() as u32,
             radius,
         })
+    }
+
+    /// Upload/replace a dynamic mesh (same name as in `Assets::meshes`, e.g. cloth).
+    /// Buffers are reused through `write_buffer` while vertex/index counts match;
+    /// otherwise the mesh is re-uploaded with the new topology.
+    pub fn update_mesh(&mut self, name: &str, mesh: &Mesh) {
+        let Some((verts, indices, radius)) = Self::pack_mesh(mesh) else { return };
+        let vbytes: &[u8] = bytemuck::cast_slice(&verts);
+        let ibytes: &[u8] = bytemuck::cast_slice(&indices);
+        if let Some(gm) = self.meshes.get(name) {
+            if gm.vb.size() as usize == vbytes.len()
+                && gm.ib.size() as usize == ibytes.len()
+                && gm.index_count == indices.len() as u32
+            {
+                self.queue.write_buffer(&gm.vb, 0, vbytes);
+                self.queue.write_buffer(&gm.ib, 0, ibytes);
+                return;
+            }
+        }
+        let vb = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("neptune_vb_dyn"),
+                contents: vbytes,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            });
+        let ib = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("neptune_ib_dyn"),
+                contents: ibytes,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            });
+        self.meshes.insert(
+            name.to_string(),
+            GpuMesh {
+                vb,
+                ib,
+                index_count: indices.len() as u32,
+                radius,
+            },
+        );
     }
 
     fn set_sky(&mut self, district: u32, pixels: &[u32]) -> Result<(), String> {

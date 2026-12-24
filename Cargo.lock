@@ -110,6 +110,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "animation"
+version = "0.1.0"
+dependencies = [
+ "engine_core",
+]
+
+[[package]]
 name = "anstream"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2543,6 +2550,13 @@ dependencies = [
  "serde_json",
  "tao",
  "wry",
+]
+
+[[package]]
+name = "kengai_cloth"
+version = "0.1.0"
+dependencies = [
+ "engine_core",
 ]
 
 [[package]]
