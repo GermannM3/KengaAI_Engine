@@ -16,6 +16,7 @@ use engine_core::{
 use std::collections::{HashMap, HashSet};
 
 /// Linear keyframe sampling; clamps outside the key range (callers wrap time for loops).
+/// Keys are sorted by time, so the surrounding pair is found by binary search.
 pub fn sample_keys(keys: &[KeyframeVec3], t: f32) -> Option<[f32; 3]> {
     if keys.is_empty() {
         return None;
@@ -27,19 +28,19 @@ pub fn sample_keys(keys: &[KeyframeVec3], t: f32) -> Option<[f32; 3]> {
     if t >= last.t {
         return Some(last.v);
     }
-    for w in keys.windows(2) {
-        let (a, b) = (&w[0], &w[1]);
-        if t >= a.t && t <= b.t {
-            let span = (b.t - a.t).max(1e-6);
-            let k = ((t - a.t) / span).clamp(0.0, 1.0);
-            return Some([
-                a.v[0] + (b.v[0] - a.v[0]) * k,
-                a.v[1] + (b.v[1] - a.v[1]) * k,
-                a.v[2] + (b.v[2] - a.v[2]) * k,
-            ]);
-        }
+    let hi = keys.partition_point(|k| k.t <= t);
+    if hi == 0 || hi >= keys.len() {
+        return Some(last.v);
     }
-    Some(last.v)
+    let a = &keys[hi - 1];
+    let b = &keys[hi];
+    let span = (b.t - a.t).max(1e-6);
+    let k = ((t - a.t) / span).clamp(0.0, 1.0);
+    Some([
+        a.v[0] + (b.v[0] - a.v[0]) * k,
+        a.v[1] + (b.v[1] - a.v[1]) * k,
+        a.v[2] + (b.v[2] - a.v[2]) * k,
+    ])
 }
 
 /// Clip duration: declared `length` or the last key time, whichever is larger.

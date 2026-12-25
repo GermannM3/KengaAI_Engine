@@ -15,6 +15,9 @@
     glTF или результат `resolve(node_index, node_name)`).
   - Unit-тесты: 1 → 4 (`animation_channels_resampled_to_linear_euler_keys`,
     `cubic_spline_channel_is_hermite_evaluated`, `euler_quat_roundtrip_renderer_order`).
+- `crates/animation`: `sample_keys` ищет окружающую пару ключей бинарным поиском
+  (`partition_point`) вместо линейного прохода по окнам — важно для клипов с сотнями ключей
+  (idle 8 с × 30 Гц = 241 ключ × 23 дорожки). API и результаты тестов (5/5) не изменились.
 - CI: `cargo test` теперь включает `-p asset_gltf` (ubuntu + windows).
 - Документация: README (описание крейта и интеграции), `docs/ARCHITECTURE.md` (импорт и
   сэмплирование), `docs/COOKBOOK.md` (рецепт 2 — анимации из glTF), `docs/ROADMAP.md`
