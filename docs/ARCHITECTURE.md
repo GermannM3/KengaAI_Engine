@@ -13,6 +13,7 @@ engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationCli
    ├────────── kengai_cloth    — verlet-сетка ткани, коллайдеры/ветер, генерация Mesh
    ├────────── kengai_water    — анимированная водная поверхность: волны, нормали, Mesh(t)
    ├────────── kengai_physics2d — 2D-физика платформера: swept AABB, one-way, движущиеся платформы, триггеры
+   ├────────── kengai_sprite    — покадровая 2D-спрайт-анимация: листы, клипы, события, state machine
    ├────────── kengai_particles / kengai_decals — CPU-частицы (атлас-ячейки) и декали
    └────────── scene_editor    — FlyCamera, пикинг, Move/Rotate/Scale, undo/redo, JSON сцен
 ```
@@ -124,6 +125,27 @@ looping, resolve)` / `LoadedGltf::animation_clips` дают `engine_core::Animat
 5. триггеры: события `TriggerEvent { collider, entered }` в `world.events` (очищаются каждый шаг),
    память о перекрытых триггерах — в `ControllerState` (`is_inside_trigger`).
 
+## Спрайт-анимация (`kengai_sprite`)
+
+Крейт без зависимостей (только `f32` и `Vec`): `SpriteSheet { frame_w, frame_h, cols, rows }`
+(`from_image_size`, `frame_count`, `frame_rect` в пикселях, `uv` — нормализованный прямоугольник
+`[u0, v0, u1, v1]` для `renderer_2d::DrawList::push_raw`). `Clip { name, frames, fps, loop_mode,
+events }` — список кадров листа (повторы допустимы для тайминга), частота, `LoopMode::{Once, Loop,
+PingPong}`, события `FrameEvent { slot, id }` (`with_event`). `ClipPlayer { clip, time, speed }`:
+`advance(dt, &mut events)` детерминированно проходит все целые границы кадров (включая слот 0 при
+первом шаге), поэтому при большом `dt` события не теряются; Loop зацикливается, PingPong
+отражается без повтора крайних кадров, Once останавливается на последнем кадре (`finished()`), после
+чего `advance` ничего не делает. `SpriteStateMachine { sheet, clips, states }` (конструктор проверяет
+конфигурацию, `validate_config`/`validate`): `State { clip, transitions }` с упорядоченными
+переходами `Transition { to, condition }`, `Condition::{Bool(id), NotBool(id), Trigger(id), OnFinish,
+Always}` (хелперы `flag`/`not_flag`/`trigger`/`on_finish`/`always`). `set_bool`, `trigger`,
+`force_state`, `reset`, `update(dt) -> Vec<u32>` / `update_events`: сначала текущий клип
+продвигается на `dt` (события кадров попадают в результат), затем по порядку проверяются переходы
+текущего состояния; первый подошедший переключает состояние, расходует триггер (если это Trigger) и
+запускает новый клип с нуля; цепочки (например `Always`) разрешаются в том же `update` (не более
+`states.len() + 1` шагов); неиспользованные триггеры очищаются в конце шага. `last_transition` —
+последний переход, `frame()`/`uv()` — текущий кадр.
+
 ## Частицы (`kengai_particles`)
 
 `Particle { pos, vel, age, life, size0, size1, color0, color1, gravity, drag, cell }`;
@@ -211,9 +233,10 @@ JSON без паник; повторяющиеся id в группах проп
 без G-buffer/roughness-маски; внеэкранные отражения не трассируются), вода — процедурная сетка
 (без физики плавучести/взаимодействия с телами), атлас частиц без поворотов и mip-уровней;
 нет drag&drop префабов мышью и редактирования свойств материалов/света в редакторе, проекции
-декалей на сложную геометрию; 2D-задел: есть `renderer_2d` и `kengai_physics2d` (только AABB-боксы,
-без SAT/наклонных форм и слоёв-масок), но нет спрайт-анимации, аудио-крейта, runtime окна/ввода,
-UI-тулкита со шрифтами и 2D-редактора; консолей и мобильных платформ нет;
+декалей на сложную геометрию; 2D-задел: есть `renderer_2d`, `kengai_physics2d` (только AABB-боксы, без SAT/наклонных форм и
+слоёв-масок), `kengai_sprite` (покадровая анимация и state machine, без скелетной 2D-анимации/меша
+деформаций) и демо `hello_platformer`, но нет аудио-крейта, runtime окна/ввода, UI-тулкита со
+шрифтами и 2D-редактора; консолей и мобильных платформ нет;
 точечные источники без теней; SSAO depth-only.
 
 ## 14. 2D-платформер: физика и контроллер (`kengai_physics2d`)
@@ -251,3 +274,47 @@ let hit = sweep_aabb(&body.aabb(), Vec2::new(5.0, 0.0), &Aabb::new(Vec2::new(6.0
 клавиша удерживается (отпускание обрезает прыжок до `jump_cut_speed`), `drop` (вниз + прыжок) роняет
 сквозь one-way платформу на `drop_through_time`. Детерминизм: одинаковые мир/тело/ввод дают
 бит-в-бит одинаковые позиции, поэтому реплеи и soak-тесты воспроизводимы.
+
+## 15. Спрайт-анимация и state machine (`kengai_sprite`)
+
+```rust
+use kengai_sprite::{Clip, Condition, LoopMode, SpriteSheet, SpriteStateMachine, State};
+
+// Лист 8×4 кадров 16×16 (как demos/hello_platformer/assets/hero.png).
+let sheet = SpriteSheet::new(16, 16, 8, 4);
+let clips = vec![
+    Clip::new("idle", vec![0, 1], 4.0, LoopMode::Loop),
+    Clip::new("run", vec![2, 3, 4, 5], 10.0, LoopMode::Loop),
+    Clip::new("jump", vec![6], 12.0, LoopMode::Loop),
+    Clip::new("attack", vec![7, 8, 9], 12.0, LoopMode::Once).with_event(1, 100),
+];
+// Флаги: 0 = moving, 1 = grounded. Триггер: 10 = attack. Событие кадра: 100 = hit.
+let states = vec![
+    State::new(0)
+        .to(3, Condition::trigger(10))
+        .to(2, Condition::not_flag(1))
+        .to(1, Condition::flag(0)),
+    State::new(1)
+        .to(3, Condition::trigger(10))
+        .to(2, Condition::not_flag(1))
+        .to(0, Condition::not_flag(0)),
+    State::new(2)
+        .to(3, Condition::trigger(10))
+        .to(0, Condition::flag(1)),
+    State::new(3).to(0, Condition::on_finish()),
+];
+let mut anim = SpriteStateMachine::new(sheet, clips, states);
+
+// Каждый кадр после физики:
+anim.set_bool(0, moving);
+anim.set_bool(1, state.on_ground);
+if hit_something { anim.trigger(10); }
+for ev in anim.update(dt) {
+    if ev == 100 { /* кадр удара */ }
+}
+let uv = anim.uv().unwrap(); // [u0, v0, u1, v1] → DrawList::push_raw(tex, uv, dst, ...)
+```
+
+`ClipPlayer` можно использовать и без state machine (например, для анимированных тайлов или
+фонов): `advance(dt, &mut events)` + `frame()`/`uv(&sheet)`. Рабочий пример всего стека
+(`renderer_2d` + `kengai_physics2d` + `kengai_sprite`) — `demos/hello_platformer`.

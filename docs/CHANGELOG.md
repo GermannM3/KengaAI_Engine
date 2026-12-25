@@ -1,6 +1,61 @@
 # Changelog движка KengaAI Engine
 
-## Не выпущено (фаза 36 — kengai_physics2d: 2D-физика платформера)
+## Не выпущено (фаза 37 — kengai_sprite и демо hello_platformer)
+
+- `crates/sprite` (`kengai_sprite`, новый крейт, 10 unit-тестов, без зависимостей):
+  - `SpriteSheet { frame_w, frame_h, cols, rows }` (`new`, `from_image_size`, `frame_count`,
+    `frame_rect` → `[x, y, w, h]`, `uv` → `[u0, v0, u1, v1]`);
+  - `Clip { name, frames, fps, loop_mode, events }` (`with_event(slot, id)`, `duration`),
+    `LoopMode::{Once, Loop, PingPong}`; `FrameEvent { slot, id }`;
+  - `ClipPlayer { clip, time, speed }` (`reset`, `finished`, `slot`, `frame`, `uv(sheet)`,
+    `advance(dt, &mut events)`): детерминированно проходит все целые границы кадров (слот 0 — при
+    первом шаге), события не теряются при большом `dt` (защита от > 8192 кадров за шаг), Loop
+    зацикливается, PingPong отражается без повтора крайних кадров, Once останавливается на последнем
+    кадре и выставляет `finished()`;
+  - `SpriteStateMachine { sheet, clips, states, last_transition }` (`new`, `validate_config`,
+    `validate`, `reset`, `current`, `clip_index`, `frame`, `uv`, `finished`, `player`, `set_bool`,
+    `get_bool`, `trigger`, `force_state`, `update(dt) -> Vec<u32>`, `update_events(dt, &mut out)`):
+    `State { clip, transitions }` + `Transition { to, condition }`, `Condition::{Bool(id),
+    NotBool(id), Trigger(id), OnFinish, Always}` (хелперы `flag`/`not_flag`/`trigger`/`on_finish`/
+    `always`). Сначала текущий клип продвигается на `dt` (события кадров — в результат), затем в
+    порядке объявления проверяются переходы; первый подошедший переключает состояние, расходует
+    триггер (если Trigger) и запускает новый клип с нуля; цепочки (Always/Bool) разрешаются в том же
+    `update` (не более `states.len() + 1` шагов); неиспользованные триггеры очищаются в конце шага.
+  - Тесты (10): сетка/UV/пиксельные rect; Once (удержание последнего кадра, finished, событие один
+    раз); Loop (циклы и повтор событий); PingPong (без повтора крайних кадров, 2- и 1-кадровые
+    клипы); большой `dt` (все пересечённые слоты и порядок событий); Bool-переходы; Trigger +
+    OnFinish (расход триггера, повторный вход); приоритет переходов, цепочки и отсутствие
+    «доводки» нового клипа тем же `dt`; события старого клипа при переходе; детерминизм,
+    `speed`, `force_state`, `reset`, `validate_config`.
+- `demos/hello_platformer` (новый пример, `renderer_2d` + `kengai_physics2d` + `kengai_sprite`;
+  ассеты — `demos/hello_platformer/gen_assets.py`: `tiles.png` 128×64, `hero.png` 128×64 (16 кадров:
+  idle 2, run 4, jump, attack 3, резерв), `bg.png` 320×180): уровень 36×12 тайлов (земля, уступ
+  x ≥ 21 высотой 3 м, две one-way платформы, декоративная вода, ящик/лампа, флаги-чекпоинты), лифт
+  2.6×0.4 м (1.25 м/с, паузы на концах, верх заподлицо с уступом), два триггера. Скриптовый герой
+  (586 шагов по 1/60 с, 9.75 с симуляции) проходит сценарий: бег → прыжок на one-way платформу
+  (проход снизу, посадка сверху) → чекпоинт (триггер → attack-клип → событие кадра `hit` #1) →
+  спуск на землю → прыжок на лифт → подъём и перенос райдера → шаг на уступ → финиш (attack-клип →
+  `hit` #2). Лог: 15 переходов состояний, 2 события `hit`, финал `(29.97, 3.48)` на уступе; рендер
+  640×360 nearest ×2 → 1280×720: 144 квада, 3 батча, 1.30 мс (GTX 1660 SUPER, Vulkan); кадры
+  `shot_0_idle`, `shot_1_jump`, `shot_2_checkpoint`, `shot_3_lift`, `shot_4_goal`, `shot_5_final`
+  (`reports/hello_platformer/*.png` в NEPTUNE). Пример самопроверяемый: без достижения финала
+  завершается с кодом 2.
+- `kengai_physics2d` (14 тестов, было 12): исправлены два дефекта, найденные при прогоне демо:
+  (1) контакт «гранью» — тело, стоящее на полу/верхней кромке плитки и движущееся вбок, больше не
+  считается столкновением со стеной (проверка нулевой площади контакта по другой оси в
+  `sweep_aabb`); (2) sweep-запросы X/Y фильтруются по оси нормали — пыль-проникновение (2e-6) при
+  покое на движущейся платформе не блокирует ходьбу и не выставляет `hit_wall_right`. Новые тесты:
+  `grazing_along_an_edge_is_not_a_hit`,
+  `resting_dust_penetration_does_not_block_horizontal_walking`.
+- CI: `cargo check`/`cargo test` включают `-p kengai_sprite`; примеры собираются с `hello_platformer`
+  (Ubuntu и Windows).
+- Документация: README (крейт `sprite`, пример `hello_platformer`, счётчики тестов, интеграция фазы
+  37), `docs/ARCHITECTURE.md` (раздел «Спрайт-анимация», ограничения 2D), `docs/COOKBOOK.md` (рецепт
+  15 «Спрайт-анимация и state machine»), `docs/ROADMAP.md` (2D-задел: `kengai_sprite` + демо —
+  сделано; остаток обновлён), `GETTING_STARTED`/`CONTRIBUTING` (14 и 10 тестов, раздел про
+  `hello_platformer`), `docs/CHANGELOG.md`.
+
+## bac57a8 — фаза 36: kengai_physics2d, 2D-физика платформера
 
 - `crates/physics2d` (`kengai_physics2d`, новый крейт, 12 unit-тестов, без зависимостей): X вправо,
   Y вверх (гравитация отрицательная).

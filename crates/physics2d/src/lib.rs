@@ -283,6 +283,18 @@ pub fn sweep_aabb(a: &Aabb, delta: Vec2, b: &Aabb) -> Option<SweepHit> {
     }
     let t = t_enter.clamp(0.0, 1.0);
     let c = o + delta * t;
+    // Grazing contact: the box only touches the obstacle along the other axis
+    // (for example resting on the floor top while moving sideways into the
+    // corner of a raised tile). Zero-area contact is not a collision.
+    let eps = 1e-5;
+    let inside_other = if normal.x != 0.0 {
+        c.y > emin.y + eps && c.y < emax.y - eps
+    } else {
+        c.x > emin.x + eps && c.x < emax.x - eps
+    };
+    if !inside_other {
+        return None;
+    }
     Some(SweepHit {
         time: t,
         normal,
@@ -519,13 +531,21 @@ impl World2D {
         self.colliders.get_mut(index)
     }
 
-    fn sweep_solid(&self, a: &Aabb, delta: Vec2, skip: Option<usize>) -> Option<SweepHit> {
+    /// Earliest solid hit along one axis. `horizontal = true` accepts only hits
+    /// whose normal opposes horizontal motion (a body resting on a platform
+    /// with floating-point dust penetration must not be blocked when walking);
+    /// `horizontal = false` accepts only vertical contacts.
+    fn sweep_solid(&self, a: &Aabb, delta: Vec2, skip: Option<usize>, horizontal: bool) -> Option<SweepHit> {
         let mut best: Option<SweepHit> = None;
         for (i, c) in self.colliders.iter().enumerate() {
             if !c.enabled || c.kind != ColliderKind::Solid || Some(i) == skip {
                 continue;
             }
             if let Some(h) = sweep_aabb(a, delta, &c.aabb) {
+                let opposing = if horizontal { h.normal.x.abs() > 0.5 } else { h.normal.y.abs() > 0.5 };
+                if !opposing {
+                    continue;
+                }
                 if best.map_or(true, |b| h.time < b.time - 1e-6) {
                     best = Some(h);
                 }
@@ -547,6 +567,9 @@ impl World2D {
                 }
             }
             if let Some(h) = sweep_aabb(prev, Vec2::new(0.0, dy), &c.aabb) {
+                if h.normal.y.abs() <= 0.5 {
+                    continue; // horizontal contact only (grazing a wall side)
+                }
                 let better = match &best {
                     None => true,
                     Some((bi, b)) => h.time < b.time - 1e-6 || ((h.time - b.time).abs() <= 1e-6 && *bi > i && c.kind == ColliderKind::Solid),
@@ -610,7 +633,7 @@ impl World2D {
         if let Some(gi) = prev_ground {
             if (carry.x != 0.0 || carry.y != 0.0) && gi < self.colliders.len() {
                 if carry.x != 0.0 {
-                    if let Some(h) = self.sweep_solid(&body.aabb(), Vec2::new(carry.x, 0.0), Some(gi)) {
+                    if let Some(h) = self.sweep_solid(&body.aabb(), Vec2::new(carry.x, 0.0), Some(gi), true) {
                         body.pos.x += carry.x * h.time;
                         body.vel.x = 0.0;
                         if carry.x > 0.0 {
@@ -623,7 +646,7 @@ impl World2D {
                     }
                 }
                 if carry.y != 0.0 {
-                    if let Some(h) = self.sweep_solid(&body.aabb(), Vec2::new(0.0, carry.y), Some(gi)) {
+                    if let Some(h) = self.sweep_solid(&body.aabb(), Vec2::new(0.0, carry.y), Some(gi), false) {
                         body.pos.y += carry.y * h.time;
                         if h.normal.y > 0.0 {
                             body.vel.y = 0.0;
@@ -698,7 +721,7 @@ impl World2D {
         state.hit_ceiling = false;
         let dx = body.vel.x * dt;
         if dx != 0.0 {
-            if let Some(h) = self.sweep_solid(&body.aabb(), Vec2::new(dx, 0.0), None) {
+            if let Some(h) = self.sweep_solid(&body.aabb(), Vec2::new(dx, 0.0), None, true) {
                 body.pos.x += dx * h.time;
                 body.vel.x = 0.0;
                 // The contact normal points from the wall to the body; the hit
@@ -1241,6 +1264,51 @@ mod tests {
             }
         }
         assert!(airborne, "body must become airborne past the ledge");
+    }
+
+    #[test]
+    fn resting_dust_penetration_does_not_block_horizontal_walking() {
+        let mut w = World2D::new();
+        // Wide solid platform with top at y = 2.0.
+        w.add_solid(Vec2::new(0.0, 1.0), Vec2::new(10.0, 1.0));
+        // Body rests 0.01 below the exact surface (like after a platform snap/rounding).
+        let mut b = Body2D::new(Vec2::new(0.0, 2.5 - 0.01), Vec2::new(0.32, 0.48));
+        let mut st = ControllerState::default();
+        let cfg = Controller2D::default();
+        for _ in 0..5 {
+            w.step(&mut b, &mut st, &cfg, &MoveInput::default(), 1.0 / 60.0);
+        }
+        assert!(st.on_ground, "must stay grounded");
+        let x0 = b.pos.x;
+        for _ in 0..30 {
+            w.step(&mut b, &mut st, &cfg, &MoveInput { move_x: 1.0, ..Default::default() }, 1.0 / 60.0);
+            assert!(!st.hit_wall_right, "resting on the platform must not count as a wall hit");
+        }
+        assert!(b.pos.x > x0 + 1.0, "body must walk along the platform: {} -> {}", x0, b.pos.x);
+        assert!((b.pos.y - (2.0 + 0.48)).abs() < 0.02, "body must stay on top: {}", b.pos.y);
+    }
+
+    #[test]
+    fn grazing_along_an_edge_is_not_a_hit() {
+        let floor = Aabb::new(Vec2::new(0.0, -0.5), Vec2::new(10.0, 0.5)); // top y = 0
+        // Resting on the floor top, moving sideways: no collision (sliding).
+        let a = Aabb::new(Vec2::new(0.0, 0.5), Vec2::new(0.5, 0.5));
+        assert!(sweep_aabb(&a, Vec2::new(6.0, 0.0), &floor).is_none(), "sliding on the floor must not hit");
+        // A raised ledge (top y = 0.5, left face x = 3.0): a box whose bottom is at
+        // y = 0.5 (zero overlap) moving right must slide over, not hit the side.
+        let ledge = Aabb::new(Vec2::new(4.0, 0.0), Vec2::new(1.0, 0.5)); // x 3..5, y -0.5..0.5
+        let b = Aabb::new(Vec2::new(2.0, 1.0), Vec2::new(0.5, 0.5)); // bottom at y = 0.5
+        assert!(sweep_aabb(&b, Vec2::new(4.0, 0.0), &ledge).is_none(), "flush top edge must not block sideways motion");
+        // The same box 0.2 m lower overlaps the ledge side and must hit it.
+        let low = Aabb::new(Vec2::new(2.0, 0.8), Vec2::new(0.5, 0.5)); // bottom at y = 0.3
+        let h = sweep_aabb(&low, Vec2::new(4.0, 0.0), &ledge).expect("side hit when overlapping");
+        assert!((h.time - 0.125).abs() < 1e-4, "side hit time: {}", h.time);
+        assert_eq!(h.normal, Vec2::new(-1.0, 0.0));
+        // Falling from just above the ledge top still lands normally.
+        let above = Aabb::new(Vec2::new(4.0, 1.6), Vec2::new(0.5, 0.5));
+        let h = sweep_aabb(&above, Vec2::new(0.0, -2.0), &ledge).expect("landing hit");
+        assert_eq!(h.normal, Vec2::new(0.0, 1.0));
+        assert!((h.time - 0.3).abs() < 1e-4, "landing time: {}", h.time);
     }
 
     #[test]

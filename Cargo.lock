@@ -2128,6 +2128,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hello_platformer"
+version = "0.1.0"
+dependencies = [
+ "kengai_physics2d",
+ "kengai_sprite",
+ "renderer_2d",
+]
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2589,6 +2598,10 @@ version = "0.1.0"
 
 [[package]]
 name = "kengai_physics2d"
+version = "0.1.0"
+
+[[package]]
+name = "kengai_sprite"
 version = "0.1.0"
 
 [[package]]

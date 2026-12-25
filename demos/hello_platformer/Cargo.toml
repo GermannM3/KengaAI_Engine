@@ -1,0 +1,11 @@
+[package]
+name = "hello_platformer"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "KengaAI Engine 2D platformer example: renderer_2d + kengai_physics2d + kengai_sprite (swept AABB controller, one-way platform, moving lift, triggers, sprite state machine), offscreen 1280x720 PPM"
+
+[dependencies]
+renderer_2d.workspace = true
+kengai_physics2d.workspace = true
+kengai_sprite.workspace = true

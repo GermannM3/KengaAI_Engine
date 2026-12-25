@@ -13,13 +13,13 @@
 
 ```bash
 cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu \
-            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_water -p kengai_physics2d
-cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p renderer_2d
+            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_water -p kengai_physics2d -p kengai_sprite
+cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p kengai_sprite -p renderer_2d
 ```
 
-Ожидаемые результаты тестов: `asset_gltf` 4/4, `kengai_physics` 10/10, `kengai_physics2d` 12/12,
-`renderer_gpu` 4/4, `scene_editor` 9/9, `animation` 6/6, `kengai_cloth` 3/3, `kengai_particles` 5/5,
-`kengai_decals` 3/3, `kengai_water` 5/5, `renderer_2d` 5/5.
+Ожидаемые результаты тестов: `asset_gltf` 4/4, `kengai_physics` 10/10, `kengai_physics2d` 14/14,
+`kengai_sprite` 10/10, `renderer_gpu` 4/4, `scene_editor` 9/9, `animation` 6/6, `kengai_cloth` 3/3,
+`kengai_particles` 5/5, `kengai_decals` 3/3, `kengai_water` 5/5, `renderer_2d` 5/5.
 
 ## Первый кадр: `hello_kenga`
 
@@ -42,6 +42,19 @@ cargo run --release -p hello_2d --offline -- hello_2d.ppm
 спрайты героя/слизней/искр, tint и z-порядок; кадр рендерится в виртуальные 640×360 и
 масштабируется ×2 (nearest, integer) в 1280×720. Пример — в
 [`demos/hello_2d/src/main.rs`](../demos/hello_2d/src/main.rs), ассеты — `demos/hello_2d/gen_assets.py`.
+
+## 2D-платформер: `hello_platformer`
+
+```bash
+cargo run --release -p hello_platformer --offline -- hello_platformer.ppm
+```
+
+Скриптовый герой (60 Гц, без окна) проходит уровень 36×12 тайлов: прыжок на one-way платформу,
+чекпоинт-триггер с attack-клипом и событием кадра, спуск, прыжок на движущийся лифт, подъём на
+уступ и финиш. Стек: `renderer_2d` (тайлмап, атласы, спрайты, параллакс), `kengai_physics2d`
+(контроллер, one-way, движущиеся платформы, триггеры), `kengai_sprite` (состояния idle/run/jump/
+attack). Исходник — [`demos/hello_platformer/src/main.rs`](../demos/hello_platformer/src/main.rs),
+ассеты — `demos/hello_platformer/gen_assets.py`.
 
 ## Свой проект
 
@@ -79,6 +92,7 @@ kengai_cloth = { path = "../KengaAI_Engine/crates/cloth" }
 - `kengai_water` — анимированные водные поверхности (синусоиды с затуханием, нормали, `mesh(t)`);
 - `kengai_physics2d` — 2D-физика платформера (swept AABB, one-way и движущиеся платформы, триггеры,
   контроллер с coyote time/jump buffer);
+- `kengai_sprite` — покадровая спрайт-анимация и state machine (листы, клипы, события кадров);
 - `renderer_soft` — CPU-фолбэк;
 - `asset_gltf` — загрузка GLB/GLTF (меши, скелеты, материалы);
 - `kengai_physics` — собственная физика твёрдых тел (ragdoll, сочленения, контакты);

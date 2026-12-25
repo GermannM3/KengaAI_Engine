@@ -20,6 +20,7 @@ members = [
     "crates/water",
     "crates/renderer_2d",
     "crates/physics2d",
+    "crates/sprite",
     "studio",
     "demos/kengaquest",
     "demos/engine_soft_demo",
@@ -27,6 +28,7 @@ members = [
     "demos/render_offscreen",
     "demos/hello_kenga",
     "demos/hello_2d",
+    "demos/hello_platformer",
 ]
 
 [workspace.package]
@@ -51,6 +53,7 @@ kengai_particles = { version = "0.1.0", path = "crates/particles" }
 kengai_decals = { version = "0.1.0", path = "crates/decals" }
 kengai_water = { version = "0.1.0", path = "crates/water" }
 kengai_physics2d = { version = "0.1.0", path = "crates/physics2d" }
+kengai_sprite = { version = "0.1.0", path = "crates/sprite" }
 renderer_wgpu = { version = "0.1.0", path = "crates/renderer_wgpu" }
 renderer_gpu = { version = "0.1.0", path = "crates/renderer_gpu" }
 renderer_2d = { version = "0.1.0", path = "crates/renderer_2d" }
