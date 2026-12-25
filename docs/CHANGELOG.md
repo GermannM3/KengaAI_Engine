@@ -20,7 +20,8 @@
   - Unit-тесты: 5 → 9 (`projection_gizmo_pick_and_drag`, `hierarchy_order_and_neighbor`,
     `prefab_catalog_and_add`, `watcher_detects_external_edits`).
 - Документация: README (описание крейта и интеграции), `docs/ARCHITECTURE.md`,
-  `docs/ROADMAP.md` (статус редактора и оставшиеся пункты), `docs/COOKBOOK.md`
+  `docs/ROADMAP.md` (статус редактора, оставшиеся пункты и раздел «Задел под 2D-метроидванию» —
+  список отсутствующих крейтов/слоёв для будущей 2D-игры), `docs/COOKBOOK.md`
   (рецепт 8 «Гизмо, иерархия, префабы, горячая перезагрузка»), `docs/GETTING_STARTED.md`
   и `docs/CONTRIBUTING.md` (9 тестов scene_editor).
 
