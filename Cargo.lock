@@ -2588,6 +2588,13 @@ name = "kengai_physics"
 version = "0.1.0"
 
 [[package]]
+name = "kengai_water"
+version = "0.1.0"
+dependencies = [
+ "engine_core",
+]
+
+[[package]]
 name = "kengaquest"
 version = "0.1.0"
 dependencies = [

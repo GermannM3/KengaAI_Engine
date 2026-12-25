@@ -25,6 +25,8 @@ pub struct Particle {
     pub gravity: f32,
     /// Exponential velocity damping per second (0 = none).
     pub drag: f32,
+    /// Particle atlas cell (`u16::MAX` = procedural radial sprite; default 0).
+    pub cell: u16,
 }
 
 impl Particle {
@@ -42,6 +44,7 @@ impl Particle {
             color1,
             gravity: 0.0,
             drag: 0.0,
+            cell: 0,
         }
     }
 
@@ -52,6 +55,12 @@ impl Particle {
 
     pub fn with_drag(mut self, drag: f32) -> Self {
         self.drag = drag;
+        self
+    }
+
+    /// Draw this particle with the given atlas cell (`u16::MAX` = procedural sprite).
+    pub fn with_cell(mut self, cell: u16) -> Self {
+        self.cell = cell;
         self
     }
 
@@ -69,12 +78,14 @@ impl Particle {
     }
 }
 
-/// Render-ready particle instance (billboard centre, world size, RGBA colour).
+/// Render-ready particle instance (billboard centre, world size, RGBA colour, atlas cell).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleInstance {
     pub pos: [f32; 3],
     pub size: f32,
     pub color: [f32; 4],
+    /// Atlas cell chosen when the particle was emitted (see [`Particle::with_cell`]).
+    pub cell: u16,
 }
 
 /// Fixed-capacity particle pool with a deterministic xorshift RNG for bursts.
@@ -148,6 +159,29 @@ impl ParticleSystem {
         gravity: f32,
         drag: f32,
     ) -> usize {
+        self.burst_cell(
+            pos, count, speed_min, speed_max, life_min, life_max, size0, size1, color0, color1, gravity, drag, 0,
+        )
+    }
+
+    /// Like [`ParticleSystem::burst`], assigning every spawned particle the atlas `cell`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn burst_cell(
+        &mut self,
+        pos: [f32; 3],
+        count: usize,
+        speed_min: f32,
+        speed_max: f32,
+        life_min: f32,
+        life_max: f32,
+        size0: f32,
+        size1: f32,
+        color0: [f32; 4],
+        color1: [f32; 4],
+        gravity: f32,
+        drag: f32,
+        cell: u16,
+    ) -> usize {
         let mut emitted = 0;
         for _ in 0..count {
             // Uniform direction on the sphere (z = 2u-1, phi = 2πv).
@@ -167,7 +201,8 @@ impl ParticleSystem {
                 color1,
             )
             .with_gravity(gravity)
-            .with_drag(drag);
+            .with_drag(drag)
+            .with_cell(cell);
             if self.emit(p) {
                 emitted += 1;
             }
@@ -214,6 +249,7 @@ impl ParticleSystem {
                     pos: p.pos,
                     size: p.size0 + (p.size1 - p.size0) * t,
                     color: mix(p.color0, p.color1),
+                    cell: p.cell,
                 }
             })
             .collect()
@@ -301,5 +337,29 @@ mod tests {
         assert!((inst[0].color[1] - 0.5).abs() < 1e-3, "green mid-life: {}", inst[0].color[1]);
         assert!((inst[0].color[3] - 0.5).abs() < 1e-3, "alpha mid-life: {}", inst[0].color[3]);
         assert_eq!(inst[0].pos, [0.0; 3]);
+        assert_eq!(inst[0].cell, 0, "default cell is 0");
+    }
+
+    #[test]
+    fn atlas_cell_propagates_to_instances() {
+        let mut sys = ParticleSystem::new(8);
+        let p = spark([0.0; 3], [0.0; 3], 1.0);
+        assert_eq!(p.cell, 0);
+        assert_eq!(p.with_cell(5).cell, 5);
+        sys.emit(spark([0.0; 3], [0.0; 3], 1.0).with_cell(3));
+        sys.emit(spark([0.0; 3], [0.0; 3], 1.0).with_cell(u16::MAX));
+        let n = sys.burst_cell([0.0; 3], 3, 1.0, 2.0, 0.5, 1.0, 0.1, 0.0, [1.0; 4], [0.0; 4], 0.0, 0.0, 9);
+        assert_eq!(n, 3);
+        let inst = sys.instances();
+        assert_eq!(inst.len(), 5);
+        assert_eq!(inst[0].cell, 3);
+        assert_eq!(inst[1].cell, u16::MAX);
+        for i in 2..5 {
+            assert_eq!(inst[i].cell, 9, "burst_cell assigns the cell to every particle");
+        }
+        // Plain `burst` keeps the default cell 0.
+        let mut plain = ParticleSystem::new(2);
+        plain.burst([0.0; 3], 2, 1.0, 2.0, 0.5, 1.0, 0.1, 0.0, [1.0; 4], [0.0; 4], 0.0, 0.0);
+        assert!(plain.instances().iter().all(|i| i.cell == 0));
     }
 }

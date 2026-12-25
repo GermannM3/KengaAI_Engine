@@ -13,12 +13,13 @@
 
 ```bash
 cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu \
-            -p kengai_physics -p scene_editor -p animation -p kengai_cloth
-cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p renderer_2d
+            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_water
+cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p renderer_2d
 ```
 
-Ожидаемые результаты тестов: `asset_gltf` 4/4, `kengai_physics` 10/10, `renderer_gpu` 3/3,
-`scene_editor` 9/9, `animation` 6/6, `kengai_cloth` 3/3, `kengai_particles` 4/4, `kengai_decals` 3/3, `renderer_2d` 5/5.
+Ожидаемые результаты тестов: `asset_gltf` 4/4, `kengai_physics` 10/10, `renderer_gpu` 4/4,
+`scene_editor` 9/9, `animation` 6/6, `kengai_cloth` 3/3, `kengai_particles` 5/5, `kengai_decals` 3/3,
+`kengai_water` 5/5, `renderer_2d` 5/5.
 
 ## Первый кадр: `hello_kenga`
 
@@ -72,8 +73,10 @@ kengai_cloth = { path = "../KengaAI_Engine/crates/cloth" }
 ## Как устроен движок
 
 - `engine_core` — типы сцены (`Scene`, `Node`, `Mesh`, `Assets`, `Mat4`), клипы анимации;
-- `renderer_gpu` — HDR-рендер (тени PCF, PBR-материалы, до 16 точечных источников света, SSAO,
-  bloom/ACES, LOD-отсечение, скиннинг, динамические меши);
+- `renderer_gpu` — HDR-рендер (тени PCF, 17 PBR-материалов включая воду, до 16 точечных источников
+  света, SSAO, SSR-отражения, атлас частиц и декали, bloom/ACES, LOD-отсечение, скиннинг,
+  динамические меши);
+- `kengai_water` — анимированные водные поверхности (синусоиды с затуханием, нормали, `mesh(t)`);
 - `renderer_soft` — CPU-фолбэк;
 - `asset_gltf` — загрузка GLB/GLTF (меши, скелеты, материалы);
 - `kengai_physics` — собственная физика твёрдых тел (ragdoll, сочленения, контакты);

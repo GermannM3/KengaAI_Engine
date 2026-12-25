@@ -47,11 +47,22 @@ impl Default for PointLight {
 }
 
 /// One render-ready particle billboard (additive, camera-facing).
+/// `cell` selects an atlas cell from the texture set via `set_particle_atlas`
+/// (`u16::MAX` or any cell when no atlas is set draws a procedural radial sprite).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct ParticleInstance {
     pub pos: [f32; 3],
     pub size: f32,
     pub color: [f32; 4],
+    pub cell: u16,
+}
+
+/// RGBA8 texture uploaded as the particle atlas (e.g. a decoded PNG).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FxTexture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 /// One render-ready surface decal (alpha-blended quad oriented by `normal`).
@@ -85,6 +96,12 @@ pub struct GpuConfig {
     pub ssao: f32,
     /// SSAO world-space sample radius in metres.
     pub ssao_radius: f32,
+    /// Screen-space reflection strength (0 = off, 0.7 = default).
+    pub ssr: f32,
+    /// SSR ray-march distance in metres.
+    pub ssr_radius: f32,
+    /// Frame time in seconds (written to `cam_pos.w`, drives water animation).
+    pub time: f32,
     /// Cull sub-centimetre detail instances at long range (renderer-side LOD).
     pub lod_cull: bool,
 }
@@ -109,8 +126,18 @@ impl Default for GpuConfig {
             point_lights: Vec::new(),
             ssao: 0.55,
             ssao_radius: 0.85,
+            ssr: 0.7,
+            ssr_radius: 12.0,
+            time: 0.0,
             lod_cull: true,
         }
+    }
+}
+
+impl GpuConfig {
+    /// `post_params` uniform: x = SSAO strength, y = SSAO radius, z = SSR strength, w = SSR radius.
+    pub fn post_params(&self) -> [f32; 4] {
+        [self.ssao, self.ssao_radius, self.ssr, self.ssr_radius]
     }
 }
 
@@ -156,7 +183,7 @@ struct FrameUbo {
     fog_params: [f32; 4],
     viewport: [f32; 4],
     inv_view_proj: [[f32; 4]; 4],
-    /// x = SSAO strength, y = SSAO radius (m), z/w unused.
+    /// x = SSAO strength, y = SSAO radius (m), z = SSR strength, w = SSR radius (m).
     post_params: [f32; 4],
     /// x = active point light count, yzw unused.
     light_meta: [f32; 4],
@@ -198,6 +225,8 @@ struct FxParticleVertex {
     corner: [f32; 2],
     size: f32,
     color: [f32; 4],
+    /// Atlas cell rect: xy = origin uv, zw = size uv; x < 0 = procedural sprite.
+    rect: [f32; 4],
 }
 
 #[repr(C)]
@@ -210,8 +239,8 @@ struct FxDecalVertex {
     color: [f32; 4],
 }
 
-const PART_ATTRS: [wgpu::VertexAttribute; 4] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32, 3 => Float32x4];
+const PART_ATTRS: [wgpu::VertexAttribute; 5] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32, 3 => Float32x4, 4 => Float32x4];
 const DECAL_ATTRS: [wgpu::VertexAttribute; 5] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x3, 3 => Float32, 4 => Float32x4];
 
@@ -593,6 +622,11 @@ pub struct GpuRenderer {
     fx_bg: wgpu::BindGroup,
     fx_vb: wgpu::Buffer,
     fx_cap: usize,
+    fx_atlas_tex: wgpu::Texture,
+    fx_atlas_view: wgpu::TextureView,
+    fx_atlas_sampler: wgpu::Sampler,
+    fx_atlas_size: (u32, u32),
+    fx_atlas_grid: (u32, u32),
     particles: Vec<ParticleInstance>,
     decals: Vec<DecalInstance>,
 
@@ -888,32 +922,104 @@ impl GpuRenderer {
             bind_group_layouts: &[Some(&frame_layout), Some(&sky_layout)],
             immediate_size: 0,
         });
-        // FX (particles + decals): own bind group with just the frame uniform.
+        // FX (particles + decals): frame uniform + particle atlas texture/sampler.
         let fx_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx_layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: std::num::NonZeroU64::new(std::mem::size_of::<FrameUbo>() as u64),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: std::num::NonZeroU64::new(std::mem::size_of::<FrameUbo>() as u64),
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
         let fx_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("fx_pl"),
             bind_group_layouts: &[Some(&fx_layout)],
             immediate_size: 0,
         });
+        // Default particle atlas: a 1x1 white texel (cells without an atlas are procedural).
+        let fx_atlas_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fx_atlas_default"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &fx_atlas_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[255u8, 255, 255, 255],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let fx_atlas_view = fx_atlas_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let fx_atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("fx_atlas_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let fx_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("fx_bg"),
             layout: &fx_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_buf.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&fx_atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&fx_atlas_sampler),
+                },
+            ],
         });
 
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1244,6 +1350,11 @@ impl GpuRenderer {
             fx_bg,
             fx_vb,
             fx_cap,
+            fx_atlas_tex,
+            fx_atlas_view,
+            fx_atlas_sampler,
+            fx_atlas_size: (1, 1),
+            fx_atlas_grid: (0, 0),
             particles: Vec::new(),
             decals: Vec::new(),
             shadow_view,
@@ -1270,6 +1381,95 @@ impl GpuRenderer {
             last_particles: 0,
             last_decals: 0,
         })
+    }
+
+    /// Upload a particle atlas: RGBA8 pixels split into `cols × rows` cells.
+    /// Particle instances with `cell < cols * rows` then sample that cell;
+    /// `cell == u16::MAX` (or no atlas) keeps the procedural radial sprite.
+    pub fn set_particle_atlas(&mut self, tex: &FxTexture, cols: u32, rows: u32) -> Result<(), String> {
+        if tex.width == 0 || tex.height == 0 || cols == 0 || rows == 0 {
+            return Err("частицы: пустой атлас".to_string());
+        }
+        if tex.rgba.len() != (tex.width as usize) * (tex.height as usize) * 4 {
+            return Err(format!(
+                "частицы: размер буфера {} не равен {}×{}×4",
+                tex.rgba.len(),
+                tex.width,
+                tex.height
+            ));
+        }
+        if tex.width % cols != 0 || tex.height % rows != 0 {
+            return Err(format!(
+                "частицы: атлас {}×{} не делится на сетку {}×{}",
+                tex.width, tex.height, cols, rows
+            ));
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fx_atlas"),
+            size: wgpu::Extent3d {
+                width: tex.width,
+                height: tex.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &tex.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(tex.width * 4),
+                rows_per_image: Some(tex.height),
+            },
+            wgpu::Extent3d {
+                width: tex.width,
+                height: tex.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.fx_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fx_bg"),
+            layout: &self.fx_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.frame_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.fx_atlas_sampler),
+                },
+            ],
+        });
+        self.fx_atlas_tex = texture;
+        self.fx_atlas_view = view;
+        self.fx_atlas_size = (tex.width, tex.height);
+        self.fx_atlas_grid = (cols, rows);
+        Ok(())
+    }
+
+    /// Active particle atlas: `Some((width, height, cols, rows))` once uploaded.
+    pub fn particle_atlas(&self) -> Option<(u32, u32, u32, u32)> {
+        if self.fx_atlas_grid.0 == 0 || self.fx_atlas_grid.1 == 0 {
+            None
+        } else {
+            Some((self.fx_atlas_size.0, self.fx_atlas_size.1, self.fx_atlas_grid.0, self.fx_atlas_grid.1))
+        }
     }
 
     /// Replace the particle billboards drawn by the next `render()` call.
@@ -1830,7 +2030,7 @@ impl GpuRenderer {
         let ubo = FrameUbo {
             view_proj: to_cols(view_proj),
             light_vp: to_cols(light_vp),
-            cam_pos: [eye[0], eye[1], eye[2], 0.0],
+            cam_pos: [eye[0], eye[1], eye[2], cfg.time],
             sun_dir: [to_sun[0], to_sun[1], to_sun[2], cfg.sun_intensity],
             sun_color: [sun_lin[0], sun_lin[1], sun_lin[2], cfg.shadow_strength],
             ambient_top: [amb_top[0], amb_top[1], amb_top[2], 0.0],
@@ -1839,7 +2039,7 @@ impl GpuRenderer {
             fog_params: [cfg.fog_far, cfg.exposure, cfg.bloom, cfg.vignette],
             viewport: [iw as f32, ih as f32, 1.0 / iw as f32, 1.0 / ih as f32],
             inv_view_proj: to_cols(mat_inv(view_proj)),
-            post_params: [cfg.ssao, cfg.ssao_radius, 0.0, 0.0],
+            post_params: cfg.post_params(),
             light_meta: [light_count as f32, 0.0, 0.0, 0.0],
             light_pos,
             light_col,
@@ -1879,13 +2079,26 @@ impl GpuRenderer {
             }
         }
         let mut particle_verts: Vec<FxParticleVertex> = Vec::with_capacity(self.particles.len() * 6);
+        let (acols, arows) = self.fx_atlas_grid;
         for p in &self.particles {
+            let cell = p.cell as u32;
+            let rect = if acols > 0 && arows > 0 && cell < acols * arows {
+                [
+                    (cell % acols) as f32 / acols as f32,
+                    (cell / acols) as f32 / arows as f32,
+                    1.0 / acols as f32,
+                    1.0 / arows as f32,
+                ]
+            } else {
+                [-1.0, 0.0, 0.0, 0.0]
+            };
             for corner in QUAD_CORNERS {
                 particle_verts.push(FxParticleVertex {
                     center: p.pos,
                     corner,
                     size: p.size,
                     color: p.color,
+                    rect,
                 });
             }
         }
@@ -2155,5 +2368,30 @@ mod tests {
         // = 54 vec4 = 864 bytes, 16-byte aligned for std140-like WGSL uniforms.
         assert_eq!(std::mem::size_of::<FrameUbo>(), 864);
         assert_eq!(std::mem::size_of::<FrameUbo>() % 16, 0);
+    }
+
+    #[test]
+    fn fx_layout_and_post_params() {
+        // FX particle vertex: center(3) + corner(2) + size(1) + color(4) + rect(4) = 14 floats.
+        assert_eq!(std::mem::size_of::<FxParticleVertex>(), 56);
+        // Decal vertex layout is unchanged (13 floats).
+        assert_eq!(std::mem::size_of::<FxDecalVertex>(), 52);
+        let cfg = GpuConfig::default();
+        assert_eq!(cfg.post_params(), [cfg.ssao, cfg.ssao_radius, cfg.ssr, cfg.ssr_radius]);
+        assert!(cfg.ssr > 0.0 && cfg.ssr_radius >= 4.0);
+        assert_eq!(cfg.time, 0.0);
+        let p = ParticleInstance {
+            pos: [1.0, 2.0, 3.0],
+            size: 0.5,
+            color: [1.0, 0.5, 0.25, 1.0],
+            cell: 7,
+        };
+        assert_eq!(p.cell, 7);
+        let tex = FxTexture {
+            width: 4,
+            height: 4,
+            rgba: vec![255; 4 * 4 * 4],
+        };
+        assert_eq!(tex.rgba.len(), 64);
     }
 }

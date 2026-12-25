@@ -63,6 +63,9 @@ let cfg = GpuConfig {
     point_lights: vec![PointLight { pos: [1.6, 1.6, 1.3], color: [0.4, 0.95, 1.0], intensity: 6.0, radius: 8.0 }],
     ssao: 0.55,          // 0 = выключить
     ssao_radius: 0.85,   // метры
+    ssr: 0.7,            // экранные отражения (0 = выключить)
+    ssr_radius: 12.0,    // дальность марша отражённого луча, метры
+    time: 0.0,           // время кадра, сек (анимация воды в шейдере)
     lod_cull: true,
     ..GpuConfig::default()
 };
@@ -209,8 +212,17 @@ let inst = particles.instances(); // { pos, size, color }
 let mut decals = DecalStore::new(64);
 decals.add(Decal::new([0.0, 0.02, 0.0], [0.0, 1.0, 0.0], 3.2, [0.02, 0.02, 0.03, 0.82]));
 
+// Атлас частиц: RGBA8-пиксели, сетка cols×rows (например, 4×4 ячейки 64×64).
+let atlas = image::load_from_memory(include_bytes!("fx_atlas.png"))?.to_rgba8();
+gpu.set_particle_atlas(&renderer_gpu::FxTexture { width: atlas.width(), height: atlas.height(), rgba: atlas.into_raw() }, 4, 4)?;
+// Ячейки: burst_cell(..., cell) или Particle::with_cell(cell); u16::MAX = процедурный спрайт.
+particles.burst_cell([0.0, 1.0, 0.0], 42, 3.0, 10.0, 0.45, 1.15, 0.22, 0.02,
+                     [1.0, 0.72, 0.25, 1.0], [1.0, 0.18, 0.04, 0.0], -9.0, 1.1, 3 /* flame */);
+let pinst: Vec<renderer_gpu::ParticleInstance> = particles.instances().iter()
+    .map(|p| renderer_gpu::ParticleInstance { pos: p.pos, size: p.size, color: p.color, cell: p.cell }).collect();
+
 // renderer_gpu: аддитивные билборды + alpha-декали в FX-проходе
-gpu.set_particles(&inst.iter().map(|p| renderer_gpu::ParticleInstance { pos: p.pos, size: p.size, color: p.color }).collect::<Vec<_>>());
+gpu.set_particles(&pinst);
 gpu.set_decals(&decals.iter().map(|d| renderer_gpu::DecalInstance { pos: d.pos, normal: d.normal, size: d.size, color: d.color }).collect::<Vec<_>>());
 ```
 
@@ -237,3 +249,36 @@ let cfg = Config2D { virtual_size: [640, 360], output_size: [1280, 720],
                      filter: FilterMode::Nearest, integer_scale: true, clear: [0.02, 0.03, 0.08, 1.0] };
 let pixels: &[u32] = r.render(&draw, &camera, &cfg)?; // ARGB 1280×720
 ```
+
+## 12. Вода и SSR (`kengai_water` + материал 16)
+
+```rust
+use kengai_water::WaterSurface;
+
+// Бассейн 5.4×3.4 м: центр = [x, уровень воды, z], размер = [по X, по Z].
+let water = WaterSurface::new([24.5, 0.30, 14.5], [5.4, 3.4])
+    .with_grid(22, 14)           // сетка ячеек
+    .with_waves(0.06, 1.8, 1.0); // амплитуда (м), длина волны (м), скорость
+// Меш в Assets под именем, которое указано в узле со стилем G16_<rrggbb>_<name>_<uid>
+// (G = mesh-UV; материал 16 = вода: слой 11, глянец, френель, блики, SSR).
+assets.meshes.insert("pool_dyn".into(), water.mesh(0.0));
+// Каждый тик: пересобрать меш по времени и загрузить в GPU (переиспользует VB/IB).
+assets.meshes.insert("pool_dyn".into(), water.mesh(t));
+gpu.update_mesh("pool_dyn", assets.meshes.get("pool_dyn").unwrap());
+
+// Кадр: время для анимации бликов/течения + экранные отражения.
+let cfg = GpuConfig { ssr: 0.7, ssr_radius: 12.0, time: t, ..GpuConfig::default() };
+```
+
+SSR включается только на восходящих поверхностях (нормаль из глубины, `n.y > 0.55`) и
+работает по буферу глубины: отражённый луч идёт 24 шагами до `ssr_radius`, поэтому вода,
+глянцевые панели и мокрый пол получают отражения сцены без второго прохода. `ssr = 0`
+выключает эффект (в NEPTUNE — `NEPTUNE_SSR=0`, радиус — `NEPTUNE_SSR_RADIUS`).
+
+## 13. Свой 3D-конвейер post-эффектов
+
+`post.wgsl` — отдельный шейдер с fullscreen-треугольником (`vs_full`) и общим `PostFrame`
+(тот же `FrameUbo`, 864 байта): `world_from_uv(uv, depth)` восстанавливает мировую точку через
+`inv_view_proj`, `surface_normal` — нормаль из 4 соседних текселей глубины, `ssr_at` — марш
+отражения. По этому же шаблону добавляются новые эффекты (например, SSR на half-res или
+отражения для других материалов с маской).

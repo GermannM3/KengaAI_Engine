@@ -211,27 +211,33 @@ fn material_albedo(mat: u32, pos: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, base: 
     } else if (mat == 14u) {
         // LED rails come from the texture array (layer 14, mesh UV).
         return base;
+    } else if (mat == 16u) {
+        // Water surface: tinted base, animated detail comes from layer 11 + waves.
+        return base;
     }
     return base * 0.92;
 }
 
     // World meters -> texture repeats per material id (planar mapping).
 fn mat_inv_tile(mat: u32) -> vec2<f32> {
-    var u: array<f32, 16> = array<f32, 16>(
+    var u: array<f32, 17> = array<f32, 17>(
         0.170, 0.320, 0.192, 0.250, 0.625, 0.150, 0.455, 0.500,
-        0.333, 0.143, 0.500, 0.167, 1.111, 0.400, 0.250, 0.400);
-    var v: array<f32, 16> = array<f32, 16>(
+        0.333, 0.143, 0.500, 0.167, 1.111, 0.400, 0.250, 0.400,
+        0.250);
+    var v: array<f32, 17> = array<f32, 17>(
         0.170, 0.320, 0.303, 0.250, 0.625, 0.150, 0.455, 0.500,
-        0.333, 0.143, 0.500, 0.167, 1.111, 0.400, 0.250, 0.400);
-    let m = min(mat, 15u);
+        0.333, 0.143, 0.500, 0.167, 1.111, 0.400, 0.250, 0.400,
+        0.250);
+    let m = min(mat, 16u);
     return vec2<f32>(u[m], v[m]);
 }
 
 fn mat_normal_strength(mat: u32) -> f32 {
-    var s: array<f32, 16> = array<f32, 16>(
+    var s: array<f32, 17> = array<f32, 17>(
         0.22, 0.55, 0.40, 0.28, 0.45, 0.30, 0.35, 0.40,
-        0.45, 0.75, 0.6, 0.55, 0.30, 0.60, 0.25, 0.50);
-    return s[min(mat, 15u)];
+        0.45, 0.75, 0.6, 0.55, 0.30, 0.60, 0.25, 0.50,
+        0.35);
+    return s[min(mat, 16u)];
 }
 
 fn planar_uv(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
@@ -247,7 +253,8 @@ fn planar_uv(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
 @fragment
 fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
     let mat = u32(v.params.x + 0.5);
-    let layer = i32(min(mat, 15u));
+    // Material 16 (water) reuses the water texture layer (11) for its detail maps.
+    let layer = select(i32(min(mat, 15u)), 11, mat == 16u);
     var ng = normalize(v.wnrm);
     let to_cam = frame.cam_pos.xyz - v.wpos;
     let dist = length(to_cam);
@@ -259,7 +266,12 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
 
     // Texture coordinates: world-planar by default, mesh UV for G/M style nodes.
     let use_mesh_uv = v.params.y > 0.5;
-    let tuv = select(planar_uv(v.wpos, ng) * mat_inv_tile(mat), v.uv, use_mesh_uv);
+    var tuv = select(planar_uv(v.wpos, ng) * mat_inv_tile(mat), v.uv, use_mesh_uv);
+    if (mat == 16u) {
+        // Scrolling ripple detail driven by the frame time in cam_pos.w.
+        let tt = frame.cam_pos.w;
+        tuv = v.uv * vec2<f32>(2.5, 1.6) + vec2<f32>(tt * 0.035, tt * 0.05);
+    }
 
     // Material textures (uniform control flow: sampled at function top level).
     let tex_a = textureSample(tex_albedo, tex_sampler, tuv, layer);
@@ -319,6 +331,7 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
     else if (mat == 12u) { rough_b = 0.72; metal_b = 0.0; }
     else if (mat == 4u) { rough_b = 0.86; metal_b = 0.02; }
     else if (mat == 15u) { rough_b = 0.62; metal_b = 0.03; }
+    else if (mat == 16u) { rough_b = 0.05; metal_b = 0.10; spec_scale = 2.6; }
     let rough = clamp(mix(rough_b, tex_o.g, 0.8), 0.04, 1.0);
     let metal = clamp(mix(metal_b, tex_o.b, 0.65), 0.0, 1.0);
     let ao = mix(1.0, tex_o.r, 0.65);
@@ -345,6 +358,19 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
     col += sky_rim * fres * (0.06 + 0.42 * metal + 0.20 * (1.0 - rough)) * ao;
 
     col += albedo * em * 1.55;
+
+    // Water: glossy sky reflection + animated glints on the wave surface (SSR adds
+    // the real scene reflections in the post pass).
+    if (mat == 16u) {
+        let tt = frame.cam_pos.w;
+        let rip = sin(v.uv.x * 27.0 + tt * 1.9 + v.wpos.z * 1.3) * sin(v.uv.y * 21.0 - tt * 1.4 + v.wpos.x * 1.1);
+        let glint = pow(max(rip, 0.0), 8.0);
+        let ndv_w = clamp(dot(n, vdir), 0.0, 1.0);
+        let fres_w = 0.04 + 0.96 * pow(1.0 - ndv_w, 5.0);
+        let sky_w = mix(frame.ambient_bot.rgb, frame.ambient_top.rgb, 0.85) * 1.7;
+        col += sky_w * fres_w * 0.85 * ao;
+        col += vec3<f32>(0.45, 0.78, 0.95) * (glint * 0.22 + 0.03) * ao;
+    }
 
     // Dynamic point lights: muzzle flash, scooter underglow, fires, neon pools.
     let nl = u32(frame.light_meta.x + 0.5);

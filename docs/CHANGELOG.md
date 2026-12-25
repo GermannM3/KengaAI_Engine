@@ -1,6 +1,43 @@
 # Changelog движка KengaAI Engine
 
-## Не выпущено (фаза 34 — renderer_2d: 2D-слой движка)
+## Не выпущено (фаза 35 — вода, SSR, атлас частиц)
+
+- `crates/water` (`kengai_water`, новый крейт, 5 unit-тестов): анимированная водная поверхность
+  `WaterSurface { center, size, subdiv_x, subdiv_z, amplitude, wavelength, speed }` —
+  `with_grid`, `with_waves`, `max_height`, `height_at(x, z, t)` (4 направленные синусоиды с
+  дисперсией `sqrt(g·k)` и затуханием к бортам — край меша на уровне покоя), `normal_at`
+  (единичная нормаль из центральных разностей), `mesh(t) -> engine_core::Mesh` (`(sx+1)×(sz+1)`
+  вершин, UV 0..1, треугольники против часовой сверху, детерминирован). Зависимость только
+  `engine_core`.
+- `renderer_gpu` (4 unit-теста):
+  - **SSR** в `post.wgsl::fs_final`: `surface_normal` (нормаль из 4 соседних текселей глубины,
+    ориентация к камере), `world_to_screen`, `ssr_at` — только восходящие поверхности
+    (`n.y > 0.55`), отражённый луч 24 шагами до `ssr_radius`, попадание по глубине с растущей
+    толщиной, 5-таповый gather цвета, затухание у края экрана/по дистанции/по Френелю.
+    `GpuConfig::ssr` (0.7), `ssr_radius` (12 м), `time` (пишется в `cam_pos.w`),
+    `GpuConfig::post_params() -> [ssao, ssao_radius, ssr, ssr_radius]`; `FrameUbo` по-прежнему
+    864 байта (`frame_ubo_layout_matches_wgsl`).
+  - **Материал 16 «вода»** в `shader.wgsl`: слой текстуры 11, mesh-UV с течением по времени
+    `cam_pos.w`, `rough_b = 0.05`, `spec_scale = 2.6`, френелевское отражение неба и
+    анимированные блики; массивы `mat_inv_tile`/`mat_normal_strength` расширены до 17.
+  - **Атлас частиц**: `FxTexture { width, height, rgba }`, `set_particle_atlas(&FxTexture, cols,
+    rows)` (валидация размеров/сетки), `particle_atlas() -> Option<(w, h, cols, rows)>`,
+    `ParticleInstance::cell: u16`; FX bind group — `frame` + `atlas_tex` + `atlas_samp`
+    (по умолчанию 1×1 белая текстура, Linear/ClampToEdge); вершина частицы получила
+    `rect: vec4` (UV-ячейка; `x < 0` — процедурный спрайт); `fx.wgsl` сэмплирует ячейку
+    (`textureSampleLevel`, LOD 0) и умножает на цвет частицы. Декали не изменились.
+  - Тест `fx_layout_and_post_params` (размеры вершин 56/52 байта, `post_params`, `FxTexture`).
+- `crates/particles` (`kengai_particles`, 5 unit-тестов): `Particle::cell` (по умолчанию 0),
+  `Particle::with_cell`, `ParticleSystem::burst_cell(..., cell)` (обычный `burst` делегирует с
+  ячейкой 0), `ParticleInstance::cell`; тест `atlas_cell_propagates_to_instances`.
+- CI: `cargo check`/`cargo test` включают `-p kengai_water`; примеры собираются как раньше.
+- Документация: README (крейт `water`, SSR/атлас/материал 16 в `renderer_gpu`, 5 тестов
+  `kengai_particles`, интеграция фазы 35), `docs/ARCHITECTURE.md` (раздел «Вода», SSR и атлас в
+  конвейере, ограничения), `docs/COOKBOOK.md` (рецепты 3, 10 с атласом, 12 «Вода и SSR»,
+  13 «Свой post-эффект»), `docs/ROADMAP.md` (SSR/вода/атлас — сделано; остаток обновлён),
+  `GETTING_STARTED`/`CONTRIBUTING` (счётчики тестов), `docs/CHANGELOG.md`.
+
+## e7a65cc — фаза 34: renderer_2d, 2D-слой движка
 
 - `crates/renderer_2d` (новый, 5 unit-тестов): 2D-слой для платформеров/метроидваний:
   - `Camera2D { pos, zoom }` — ортокамера (y вниз), `view_rect`, `world_to_screen`,

@@ -19,9 +19,15 @@ struct Frame {
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+// Particle atlas (RGBA8, linear): a 1x1 white texture until an atlas is uploaded.
+@group(0) @binding(1) var atlas_tex: texture_2d<f32>;
+@group(0) @binding(2) var atlas_samp: sampler;
 
 // ---------------------------------------------------------------------------
 // Particles: camera-facing billboards, additive blending (premultiplied).
+// When `rect.x >= 0` the billboard samples an atlas cell: rect.xy = cell origin
+// in atlas UV, rect.zw = cell size in atlas UV; otherwise a procedural radial
+// sprite is drawn.
 // ---------------------------------------------------------------------------
 
 struct ParticleIn {
@@ -29,12 +35,14 @@ struct ParticleIn {
     @location(1) corner: vec2<f32>,
     @location(2) size: f32,
     @location(3) color: vec4<f32>,
+    @location(4) rect: vec4<f32>,
 };
 
 struct ParticleOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
+    @location(2) rect: vec4<f32>,
 };
 
 @vertex
@@ -47,11 +55,22 @@ fn vs_particle(v: ParticleIn) -> ParticleOut {
     o.clip = frame.view_proj * vec4<f32>(wp, 1.0);
     o.uv = v.corner;
     o.color = v.color;
+    o.rect = v.rect;
     return o;
 }
 
 @fragment
 fn fs_particle(i: ParticleOut) -> @location(0) vec4<f32> {
+    if (i.rect.x >= 0.0) {
+        // Atlas cell: corner x right, corner y up; atlas rows are top-down.
+        let uv = vec2<f32>(
+            i.rect.x + (i.uv.x * 0.5 + 0.5) * i.rect.z,
+            i.rect.y + (0.5 - i.uv.y * 0.5) * i.rect.w);
+        let s = textureSampleLevel(atlas_tex, atlas_samp, uv, 0.0);
+        let rgb = i.color.rgb * s.rgb * 1.35;
+        let alpha = i.color.a * s.a;
+        return vec4<f32>(rgb * alpha, alpha);
+    }
     let r = length(i.uv);
     let a = smoothstep(1.0, 0.0, r);
     let core = smoothstep(0.55, 0.0, r);

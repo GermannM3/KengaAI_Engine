@@ -11,6 +11,8 @@ engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationCli
    ├────────── renderer_soft   — CPU-растеризатор (фолбэк), LUT sRGB, туман
    ├────────── animation       — сэмплирование клипов, ClipInstance, Mixer (кроссфейд), AnimGraph
    ├────────── kengai_cloth    — verlet-сетка ткани, коллайдеры/ветер, генерация Mesh
+   ├────────── kengai_water    — анимированная водная поверхность: волны, нормали, Mesh(t)
+   ├────────── kengai_particles / kengai_decals — CPU-частицы (атлас-ячейки) и декали
    └────────── scene_editor    — FlyCamera, пикинг, Move/Rotate/Scale, undo/redo, JSON сцен
 ```
 
@@ -22,7 +24,7 @@ engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationCli
 - `Node { id, name, parent, t, r, s, mesh, mesh_ref, skin }`: поворот — эйлеры `[pitch, yaw, roll]`
   (композиция `rz * ry * rx`, как в рендере); `mesh` — имя меша в `Assets::meshes`.
 - **Стили материалов** кодируются в `id` узла: `K<mat>_<rrggbb>_<name>_<uid>` (или `G…`/`M…`) —
-  рендер парсит материал и цвет из id (процедурные материалы 0–15 в шейдере).
+  рендер парсит материал и цвет из id (процедурные материалы 0–16 в шейдере; 16 — вода: слой текстуры 11, mesh-UV, глянец, френель, блики и течение по времени `cam_pos.w`).
 - `Assets { meshes: HashMap<String, Mesh> }`: `Mesh { positions, indices, normals, uvs, joints, weights }`.
 - `Scene::to_json_string` / `load_json_str` / `validate` — сериализация и проверка графа.
 
@@ -34,24 +36,33 @@ engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationCli
    - инстансы: батчи по имени меша, скиннинг LBS (4 кости на вершину, палитра в storage-буфере);
    - фрагментный шейдер: текстурные массивы albedo/normal/ORM (16 слоёв), планарные UV или
      mesh-UV, PBR-подобное затенение, тени PCF 3×3, до 16 динамических точечных источников
-     (`GpuConfig::point_lights`), эмиссия, rim, туман;
+     (`GpuConfig::point_lights`), эмиссия, rim, туман; материал 16 «вода» (слой 11, `rough_b = 0.05`, `spec_scale = 2.6`, френелевское отражение неба и анимированные блики по `frame.cam_pos.w`);
    - отсечения: `cull_distance`, скрытые узлы (`s = 0`), LOD-отсечение мелких инстансов
      (`lod_cull`: радиус < 0.09 м на > 48 м, < 0.20 м на > 85 м).
 3. **Post**: `fs_final` — сглаживание 4 тапами, depth-only SSAO (10 тапов, реконструкция мира
-   через `inv_view_proj`, параметры `ssao`/`ssao_radius`), bloom, ACES, виньетка; вывод в
-   Bgra8UnormSrgb и readback в `u32` ARGB-пиксели.
+   через `inv_view_proj`, параметры `ssao`/`ssao_radius`), **SSR**: нормаль из соседних
+   текселей глубины (`surface_normal`), только восходящие поверхности (`n.y > 0.55`), отражённый
+   луч маршируется 24 шагами до `ssr_radius` с проекцией через `view_proj` и сравнением с
+   глубиной (толщина растёт с дистанцией), 5-таповый сглаженный gather цвета, затухание у края
+   экрана/по дистанции/по Френелю (`post_params.z` = сила, `.w` = радиус); bloom, ACES, виньетка;
+   вывод в Bgra8UnormSrgb и readback в `u32` ARGB-пиксели.
 4. **Динамические меши:** `GpuRenderer::update_mesh(name, &Mesh)` переиспользует VB/IB через
    `queue.write_buffer` (например, ткань); `UiBlit` рисует кадр 1280×720 в любой surface с
    сохранением 16:9.
 5. **FX-проход (`fx.wgsl`)** в конце forward-пасса: сначала alpha-декали (`set_decals`,
    квады по нормали поверхности, depth test LessEqual без записи глубины), затем аддитивные
    билборды частиц (`set_particles`, камера-ориентированные квады; right/up берутся из
-   `inv_view_proj`). Вершины (6 на квад) собираются на CPU и загружаются в общий динамический
-   VB; счётчики — `last_particles`, `last_decals`.
+   `inv_view_proj`). У каждой частицы — `cell` (ячейка атласа): CPU считает UV-прямоугольник
+   ячейки из `set_particle_atlas(&FxTexture, cols, rows)` (bind group: `frame` + `atlas_tex` +
+   `atlas_samp`; без атласа — 1×1 белая текстура), `fx.wgsl` сэмплирует ячейку
+   (`textureSampleLevel`, LOD 0) и умножает на цвет частицы; `cell = u16::MAX` или отсутствие
+   атласа — прежний процедурный радиальный спрайт. Вершины (6 на квад) собираются на CPU и
+   загружаются в общий динамический VB; счётчики — `last_particles`, `last_decals`.
 
 Uniform-кадр `FrameUbo` (864 байта): `view_proj`, `light_vp`, `cam_pos/time`, `sun_dir/intensity`,
 `sun_color/shadow`, `ambient_top/bot`, `fog_color/near`, `fog_params` (far/exposure/bloom/vignette),
-`viewport`, `inv_view_proj`, `post_params` (SSAO), `light_meta`, `light_pos[16]`, `light_col[16]`.
+`viewport`, `inv_view_proj`, `post_params` (`[ssao, ssao_radius, ssr, ssr_radius]`), `light_meta`,
+`light_pos[16]`, `light_col[16]`; `cam_pos.w` = время кадра (анимация воды).
 
 ## Физика (`kengai_physics`)
 
@@ -88,11 +99,24 @@ looping, resolve)` / `LoadedGltf::animation_clips` дают `engine_core::Animat
 
 ## Частицы (`kengai_particles`)
 
-`Particle { pos, vel, age, life, size0, size1, color0, color1, gravity, drag }`;
+`Particle { pos, vel, age, life, size0, size1, color0, color1, gravity, drag, cell }`;
 `ParticleSystem { particles, capacity }`: `emit` (false при заполнении), `burst` (детерминированный
-xorshift: равномерное направление на сфере, скорость/время жизни в диапазоне), `update(dt)`
-(полунеявный Эйлер: гравитация, экспоненциальное сопротивление, удаление мёртвых),
-`instances()` → `ParticleInstance { pos, size, color }` с линейной интерполяцией по возрасту.
+xorshift: равномерное направление на сфере, скорость/время жизни в диапазоне), `burst_cell`
+(то же с ячейкой атласа для всех частиц), `Particle::with_cell(cell)` (по умолчанию 0,
+`u16::MAX` — процедурный спрайт), `update(dt)` (полунеявный Эйлер: гравитация, экспоненциальное
+сопротивление, удаление мёртвых), `instances()` → `ParticleInstance { pos, size, color, cell }`
+с линейной интерполяцией по возрасту.
+
+## Вода (`kengai_water`)
+
+`WaterSurface { center, size, subdiv_x, subdiv_z, amplitude, wavelength, speed }` —
+прямоугольный бассейн в плоскости XZ (`center.y` — уровень покоя). `height_at(x, z, t)` — сумма
+4 направленных синусоид (дисперсия `ω = sqrt(g·k)·speed`, амплитуды в сумме дают `amplitude`) с
+затуханием к бортам (12 % пролёта, `smoothstep`): край меша остаётся на уровне покоя и стыкуется
+с бортиком. `normal_at` — единичная нормаль из центральных разностей высоты; `mesh(t)` — сетка
+`(subdiv_x+1)×(subdiv_z+1)` вершин, UV 0..1, треугольники против часовой сверху. Анимация:
+пересобирать `mesh(t)` каждый тик и загружать `GpuRenderer::update_mesh` (как ткань).
+Материал 16 в `shader.wgsl` рисует воду (слой 11, глянец, френель, блики, SSR в посте).
 
 ## Декали (`kengai_decals`)
 
@@ -156,8 +180,10 @@ JSON без паник; повторяющиеся id в группах проп
 
 ## Ограничения текущей версии
 
-См. [ROADMAP.md](ROADMAP.md): нет SSR/отражений и воды как систем движка, drag&drop префабов мышью и
-редактирования свойств материалов/света в редакторе, текстурных атласов частиц и проекции декалей
-на сложную геометрию; 2D-слой (`renderer_2d`) есть, но нет 2D-физики, аудио-крейта, runtime окна/ввода,
+См. [ROADMAP.md](ROADMAP.md): SSR работает только для восходящих поверхностей (нормаль из глубины,
+без G-buffer/roughness-маски; внеэкранные отражения не трассируются), вода — процедурная сетка
+(без физики плавучести/взаимодействия с телами), атлас частиц без поворотов и mip-уровней;
+нет drag&drop префабов мышью и редактирования свойств материалов/света в редакторе, проекции
+декалей на сложную геометрию; 2D-слой (`renderer_2d`) есть, но нет 2D-физики, аудио-крейта, runtime окна/ввода,
 UI-тулкита со шрифтами, спрайт-анимации и 2D-редактора; консолей и мобильных платформ нет;
 точечные источники без теней; SSAO depth-only.
