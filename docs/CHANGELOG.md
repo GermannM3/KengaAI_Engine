@@ -1,6 +1,33 @@
 # Changelog движка KengaAI Engine
 
-## Не выпущено (фаза 30 — расширение редактора сцен)
+## Не выпущено (фаза 31 — импорт glTF-анимаций, клипы персонажей)
+
+- `crates/asset_gltf`:
+  - `LoadedGltf::animations: Vec<LoadedAnimation>`; `LoadedAnimation { name, length, tracks }`;
+    `LoadedAnimTrack { node_index, node_name, path: AnimPath, keys: Vec<KeyframeVec3> }`.
+  - Разбор `gltf::animations()`: каналы `translation`/`rotation`/`scale` пересэмплируются с
+    частотой `ANIM_SAMPLE_HZ = 30` Гц: LINEAR (вращения — slerp по кратчайшей дуге), STEP
+    (держит предыдущий ключ), CUBICSPLINE (Hermite по касаниям glTF, вращения с нормализацией).
+  - Кватернионы → эйлеры `[pitch, yaw, roll]` порядка рендера `Rz*Ry*Rx` (`quat_to_euler`,
+    `euler_to_quat`) с развёрткой непрерывности между ключами (без скачков ±2π).
+  - `LoadedAnimation::to_clip(name, looping, resolve)`, `to_clip_default(looping)`,
+    `LoadedGltf::animation_clips(looping)` → `engine_core::AnimationClip` (`node_id` = имя узла
+    glTF или результат `resolve(node_index, node_name)`).
+  - Unit-тесты: 1 → 4 (`animation_channels_resampled_to_linear_euler_keys`,
+    `cubic_spline_channel_is_hermite_evaluated`, `euler_quat_roundtrip_renderer_order`).
+- CI: `cargo test` теперь включает `-p asset_gltf` (ubuntu + windows).
+- Документация: README (описание крейта и интеграции), `docs/ARCHITECTURE.md` (импорт и
+  сэмплирование), `docs/COOKBOOK.md` (рецепт 2 — анимации из glTF), `docs/ROADMAP.md`
+  (скелетная анимация ✅ с оговоркой про оверлеи; импорт ассетов; следующий шаг по анимации),
+  `docs/GETTING_STARTED.md`/`docs/CONTRIBUTING.md` (4 теста asset_gltf).
+- Игра NEPTUNE (в составе rc19): `tools/gen_anim_glb.py` собирает `assets/models/char_anims.glb`
+  (клипы idle/walk/run/ride/wave, 30 Гц, вращения-кватернионы + корневая трансляция);
+  `game/src/anim.rs` грузит GLB через `asset_gltf`, сэмплирует `animation::eval_clip` поверх
+  rest-TRS скелета; `skin::hero_pose`, пешеходы и NPC переведены на клипы (оверлеи —
+  процедурные); `--skintest` 54 → 67 проверок (сверка клипов с эталонными позами, loop-wrap,
+  hero_pose на клипе).
+
+## 99c1b15 / bf94708 — фаза 30: расширение редактора сцен
 
 - `crates/scene_editor`:
   - проекция и гизмо: `project_screen` (обратная к `screen_ray`), `gizmo_len`, `gizmo_axes`,

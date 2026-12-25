@@ -35,7 +35,7 @@ jobs:
 
       - name: Unit tests (no GPU required)
         run: >
-          cargo test -p kengai_physics -p renderer_gpu -p scene_editor
+          cargo test -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor
           -p animation -p kengai_cloth
 
       - name: Build examples
@@ -63,5 +63,5 @@ jobs:
       - name: Check + tests
         run: |
           cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu -p kengai_physics -p scene_editor -p animation -p kengai_cloth
-          cargo test -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth
+          cargo test -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth
           cargo build -p hello_kenga -p render_offscreen

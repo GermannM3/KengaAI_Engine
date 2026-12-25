@@ -62,6 +62,18 @@ Uniform-кадр `FrameUbo` (864 байта): `view_proj`, `light_vp`, `cam_pos/
 `AnimGraph` (состояния, переходы по триггеру и/или `exit_time`, `"*"` — из любого состояния) →
 `sample(base, index)` → `apply_pose(scene, index, pose)`.
 
+Импорт glTF (`asset_gltf`): `LoadedAnimation { name, length, tracks: Vec<LoadedAnimTrack> }`,
+`LoadedAnimTrack { node_index, node_name, path, keys }`. Каналы `translation`/`rotation`/`scale`
+сэмплируются с частотой `ANIM_SAMPLE_HZ = 30` Гц: LINEAR (вращения — slerp по кратчайшей дуге),
+STEP, CUBICSPLINE (Hermite по касаниям glTF; для вращений с нормализацией). Кватернионы
+переводятся в эйлеры `[pitch, yaw, roll]` порядка рендера `Rz*Ry*Rx` (`quat_to_euler`/
+`euler_to_quat`) с развёрткой непрерывности между ключами. `LoadedAnimation::to_clip(name,
+looping, resolve)` / `LoadedGltf::animation_clips` дают `engine_core::AnimationClip` с `node_id`
+по имени узла (или через `resolve(node_index, node_name)`). В игре NEPTUNE клипы
+`char_anims.glb` (idle/walk/run/ride/wave) сэмплируются `animation::eval_clip` поверх rest-TRS
+скелета (`game/src/anim.rs`) и преобразуются в `skin::Pose`; реактивные слои (прицел, отдача,
+удар, перезарядка, речь, взгляд) остаются процедурными оверлеями.
+
 ## Ткань (`kengai_cloth`)
 
 Verlet-сетка `cols × rows`: верхний ряд закреплён на якорях; структурные связи, мягкие диагонали

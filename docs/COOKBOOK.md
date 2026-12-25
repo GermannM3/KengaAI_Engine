@@ -45,6 +45,17 @@ for (i, part) in loaded.parts.iter().enumerate() {
 Скелеты: `loaded.skins` (`joints`, `inverse_binds`) — см. как это делает игра NEPTUNE
 (`models.rs`, `world.rs`: `add_gltf_skinned`, палитра костей в `Scene::skin_palettes`).
 
+Анимации: `loaded.animations` — `LoadedAnimation { name, length, tracks }`; ключи уже в формате
+движка (30 Гц, эйлеры порядка рендера, STEP/CUBICSPLINE пересэмплированы). `to_clip` собирает
+`AnimationClip` (node_id = имя узла или результат `resolve`):
+
+```rust
+for a in &loaded.animations {
+    let clip = a.to_clip(a.name.clone(), /*looping*/ true, |_idx, node| node.to_string());
+    // node_id = имя кости скелета; сэмплировать: animation::eval_clip(&clip, t, &rest_trs, &name_to_bone)
+}
+```
+
 ## 3. Свет, SSAO, LOD, динамический меш
 
 ```rust
