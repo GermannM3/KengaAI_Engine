@@ -40,7 +40,7 @@ cargo run --release -p hello_2d --offline -- hello_2d.ppm
 Сцена на `renderer_2d`: пиксель-арт атлас (PNG) и фон-параллакс, тайлмап 22×12 с отсечением,
 спрайты героя/слизней/искр, tint и z-порядок; кадр рендерится в виртуальные 640×360 и
 масштабируется ×2 (nearest, integer) в 1280×720. Пример — в
-[`demos/hello_2d/src/main.rs`](../demos/hello_2d/src/main.rs), ассеты — `tools/gen_hello2d_assets.py`.
+[`demos/hello_2d/src/main.rs`](../demos/hello_2d/src/main.rs), ассеты — `demos/hello_2d/gen_assets.py`.
 
 ## Свой проект
 

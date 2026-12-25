@@ -5,7 +5,7 @@ import math, os, random
 from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(os.path.dirname(HERE), "demos", "hello_2d", "assets")
+OUT = os.path.join(HERE, "assets")
 os.makedirs(OUT, exist_ok=True)
 
 
