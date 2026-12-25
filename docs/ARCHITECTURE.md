@@ -12,6 +12,7 @@ engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationCli
    ├────────── animation       — сэмплирование клипов, ClipInstance, Mixer (кроссфейд), AnimGraph
    ├────────── kengai_cloth    — verlet-сетка ткани, коллайдеры/ветер, генерация Mesh
    ├────────── kengai_water    — анимированная водная поверхность: волны, нормали, Mesh(t)
+   ├────────── kengai_physics2d — 2D-физика платформера: swept AABB, one-way, движущиеся платформы, триггеры
    ├────────── kengai_particles / kengai_decals — CPU-частицы (атлас-ячейки) и декали
    └────────── scene_editor    — FlyCamera, пикинг, Move/Rotate/Scale, undo/redo, JSON сцен
 ```
@@ -96,6 +97,32 @@ looping, resolve)` / `LoadedGltf::animation_clips` дают `engine_core::Animat
 `recoil_aim`, `hit`, `knock`, `talk`, `wave`; glTF не хранит признак аддитивности, поэтому
 какие кости в оверлейном клипе — Set, а какие Add, задаёт таблица `set_bones_for` в `anim.rs`.
 Взгляд головы NPC на игрока остаётся рантайм-оверрайдом (`apply_head_look`).
+
+## Физика 2D (`kengai_physics2d`)
+
+Координаты: X вправо, Y вверх (гравитация отрицательная). `Vec2` (сложение/вычитание/умножение,
+`dot`, `length`, `normalize_or_zero`, `min`/`max`, `abs`), `Aabb { min, max }` (`new(center, half)`,
+`center`/`half`/`width`/`height`, `overlaps` без касания рёбер, `contains_point`, `translated`).
+`sweep_aabb(a, delta, b) -> Option<SweepHit { time, normal, point }>` — расширение Minkowski
+(`b` растёт на половинные размеры `a`) и slab-тест луча из центра `a`: возвращает долю движения
+`0..=1`, нормаль от препятствия к телу и точку контакта на теле; контакт при движении вдоль
+поверхности (касание без проникновения) не считается попаданием, старт внутри объёма даёт
+`time = 0` по оси наименьшего проникновения, допуск `-2e-4` гасит дрожание от округления `f32`.
+`World2D { colliders, events }`: `Collider2D { aabb, kind, enabled, velocity }` (`solid`,
+`one_way`, `trigger`, `.moving(v)`), `add_solid/add_one_way/add_trigger/add_moving`.
+`World2D::step(&mut body, &mut state, &cfg, &input, dt)`:
+1. кинематические коллайдеры сдвигаются на `velocity·dt`, тело на движущейся платформе
+   переносится её дельтой (с учётом столкновений, сама платформа при переносе исключается);
+2. таймеры прыжка: `jump_buffer` (нажатие чуть раньше посадки), `coyote` (прыжок после схода с
+   края), `drop_through` (drop-through для one-way), обрезка высоты прыжка при отпускании
+   (`jump_cut_speed`);
+3. горизонтальный разгон/трение (`accel_ground/air`, `friction_ground/air`), гравитация с
+   ограничением `max_fall_speed`;
+4. swept-движение по X (только `Solid`), затем по Y (`Solid` + `OneWay`, которая ловит тело только
+   при движении вниз и если тело было выше её верхней грани); флаги `on_ground`, `ground`,
+   `platform`, `hit_wall_left/right`, `hit_ceiling`;
+5. триггеры: события `TriggerEvent { collider, entered }` в `world.events` (очищаются каждый шаг),
+   память о перекрытых триггерах — в `ControllerState` (`is_inside_trigger`).
 
 ## Частицы (`kengai_particles`)
 
@@ -184,6 +211,43 @@ JSON без паник; повторяющиеся id в группах проп
 без G-buffer/roughness-маски; внеэкранные отражения не трассируются), вода — процедурная сетка
 (без физики плавучести/взаимодействия с телами), атлас частиц без поворотов и mip-уровней;
 нет drag&drop префабов мышью и редактирования свойств материалов/света в редакторе, проекции
-декалей на сложную геометрию; 2D-слой (`renderer_2d`) есть, но нет 2D-физики, аудио-крейта, runtime окна/ввода,
-UI-тулкита со шрифтами, спрайт-анимации и 2D-редактора; консолей и мобильных платформ нет;
+декалей на сложную геометрию; 2D-задел: есть `renderer_2d` и `kengai_physics2d` (только AABB-боксы,
+без SAT/наклонных форм и слоёв-масок), но нет спрайт-анимации, аудио-крейта, runtime окна/ввода,
+UI-тулкита со шрифтами и 2D-редактора; консолей и мобильных платформ нет;
 точечные источники без теней; SSAO depth-only.
+
+## 14. 2D-платформер: физика и контроллер (`kengai_physics2d`)
+
+```rust
+use kengai_physics2d::*;
+
+// Мир: пол (верх y = 0), one-way платформа на высоте 2 м, движущийся лифт, триггер-чекпоинт.
+let mut world = World2D::new();
+world.add_solid(Vec2::new(0.0, -0.5), Vec2::new(20.0, 0.5));      // пол
+world.add_one_way(Vec2::new(0.0, 1.9), Vec2::new(3.0, 0.1));      // проход снизу, посадка сверху
+let lift = world.add_moving(Vec2::new(8.0, 0.25), Vec2::new(1.5, 0.25), Vec2::new(0.0, 1.5));
+let checkpoint = world.add_trigger(Vec2::new(12.0, 1.0), Vec2::new(1.0, 1.0));
+
+let mut body = Body2D::new(Vec2::new(0.0, 1.0), Vec2::new(0.4, 0.5)); // центр и половинные размеры
+let mut state = ControllerState::default();
+let cfg = Controller2D::default(); // run_speed 9, jump_speed 13.5, gravity -30, coyote 0.08, buffer 0.10
+
+// Каждый кадр (желательно фиксированный шаг 1/60):
+let input = MoveInput { move_x: 1.0, jump: true, jump_held: true, drop: false };
+world.step(&mut body, &mut state, &cfg, &input, 1.0 / 60.0);
+for ev in &world.events {
+    if ev.collider == checkpoint && ev.entered {
+        // чекпоинт активирован
+    }
+}
+if state.on_ground { /* можно прыгать */ }
+if state.platform == Some(lift) { /* тело едет на лифте */ }
+
+// Одиночный sweep (например, для пуль или проверки пути):
+let hit = sweep_aabb(&body.aabb(), Vec2::new(5.0, 0.0), &Aabb::new(Vec2::new(6.0, 1.0), Vec2::new(0.5, 2.0)));
+```
+
+Клавиши платформера: направление в `move_x`, `jump = true` только в кадр нажатия, `jump_held` — пока
+клавиша удерживается (отпускание обрезает прыжок до `jump_cut_speed`), `drop` (вниз + прыжок) роняет
+сквозь one-way платформу на `drop_through_time`. Детерминизм: одинаковые мир/тело/ввод дают
+бит-в-бит одинаковые позиции, поэтому реплеи и soak-тесты воспроизводимы.

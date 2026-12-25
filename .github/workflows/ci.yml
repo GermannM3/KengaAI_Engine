@@ -31,12 +31,12 @@ jobs:
       - name: Check core crates
         run: >
           cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu
-          -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p renderer_2d
+          -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p renderer_2d
 
       - name: Unit tests (no GPU required)
         run: >
           cargo test -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor
-          -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p renderer_2d
+          -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p renderer_2d
 
       - name: Build examples
         run: cargo build -p hello_kenga -p render_offscreen -p hello_2d
@@ -62,6 +62,6 @@ jobs:
 
       - name: Check + tests
         run: |
-          cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p renderer_2d
-          cargo test -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p renderer_2d
+          cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p renderer_2d
+          cargo test -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p renderer_2d
           cargo build -p hello_kenga -p render_offscreen -p hello_2d

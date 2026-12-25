@@ -1,6 +1,46 @@
 # Changelog движка KengaAI Engine
 
-## Не выпущено (фаза 35 — вода, SSR, атлас частиц)
+## Не выпущено (фаза 36 — kengai_physics2d: 2D-физика платформера)
+
+- `crates/physics2d` (`kengai_physics2d`, новый крейт, 12 unit-тестов, без зависимостей): X вправо,
+  Y вверх (гравитация отрицательная).
+  - `Vec2` (`new`, `splat`, `dot`, `length`, `length_sq`, `normalize_or_zero`, `abs`, `min`, `max`,
+    операторы `+ - * /`, `Neg`, `AddAssign/SubAssign`), `Aabb { min, max }` (`new(center, half)`,
+    `from_min_max`, `center`, `half`, `width`, `height`, `overlaps` строго без касания рёбер,
+    `contains_point`, `translated`).
+  - `sweep_aabb(&Aabb, delta, &Aabb) -> Option<SweepHit { time, normal, point }>` — расширение
+    Minkowski + slab-тест: доля движения `0..=1`, нормаль от препятствия к телу, точка контакта на
+    теле; движение вдоль поверхности (касание без проникновения) не считается попаданием; старт
+    внутри даёт `time = 0` по оси наименьшего проникновения; допуск `-2e-4` по входному времени
+    гасит дрожание от округления `f32` (тело не «проваливается» на кадр после посадки).
+  - `Collider2D { aabb, kind, enabled, velocity }` (`solid`, `one_way`, `trigger`, `.moving(v)`),
+    `ColliderKind::{Solid, OneWay, Trigger}`; `World2D { colliders, events }` с `add_collider`,
+    `add_solid`, `add_one_way`, `add_trigger`, `add_moving`, `collider`/`collider_mut`.
+  - `Body2D { pos, vel, half, on_ground, hit_wall_left, hit_wall_right, hit_ceiling }`,
+    `ControllerState { on_ground, hit_wall_left/right, hit_ceiling, ground, platform, ... }`
+    (`is_inside_trigger`, `dropping`, `reset`), `Controller2D` (гравитация −30, `max_fall_speed` 26,
+    `run_speed` 9, `accel_ground/air` 70/40, `friction_ground/air` 60/8, `jump_speed` 13.5,
+    `jump_cut_speed` 4.5, `coyote_time` 0.08, `jump_buffer` 0.10, `drop_through_time` 0.22),
+    `MoveInput { move_x, jump, jump_held, drop }`.
+  - `World2D::step(&mut Body2D, &mut ControllerState, &Controller2D, &MoveInput, dt)`:
+    перенос кинематическими платформами (райдер едет с платформой по X и Y, сама платформа при
+    переносе исключается), таймеры coyote/buffer/drop-through, обрезка прыжка при отпускании,
+    разгон/трение, гравитация, swept-X (только `Solid`), swept-Y (`Solid` + `OneWay`: платформа
+    ловит только при движении вниз и если тело было выше её верхней грани), флаги on_ground/ground/
+    platform/стен/потолка, события триггеров `TriggerEvent { collider, entered }` (без повторов,
+    повторный вход — новое событие). Полностью детерминирован (побитово одинаковые позиции).
+  - Тесты (12): Vec2/Aabb; sweep (пол/стена/промах/касание/старт внутри); посадка и устойчивый
+    покой; стена и отсутствие туннелирования за один кадр; прыжок переменной высоты и потолок;
+    запрет двойного прыжка, coyote time, jump buffer; one-way (проход снизу, посадка сверху,
+    ходьба по платформе); drop-through; движущиеся платформы (горизонтальная и лифт); триггеры
+    enter/exit/повторный вход; детерминизм, трение, сход с края; отключённые/не-триггеры.
+- CI: `cargo check`/`cargo test` включают `-p kengai_physics2d` (Ubuntu и Windows).
+- Документация: README (крейт, интеграция фазы 36), `docs/ARCHITECTURE.md` (раздел «Физика 2D»,
+  ограничения), `docs/COOKBOOK.md` (рецепт 14 «2D-платформер: физика и контроллер»),
+  `docs/ROADMAP.md` (2D-задел: `kengai_physics2d` — сделано; остаток обновлён),
+  `GETTING_STARTED`/`CONTRIBUTING` (12 тестов), `docs/CHANGELOG.md`.
+
+## 4ee2102 — фаза 35: вода, SSR, атлас частиц
 
 - `crates/water` (`kengai_water`, новый крейт, 5 unit-тестов): анимированная водная поверхность
   `WaterSurface { center, size, subdiv_x, subdiv_z, amplitude, wavelength, speed }` —
