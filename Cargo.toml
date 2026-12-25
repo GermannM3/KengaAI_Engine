@@ -17,12 +17,14 @@ members = [
     "crates/animation",
     "crates/particles",
     "crates/decals",
+    "crates/renderer_2d",
     "studio",
     "demos/kengaquest",
     "demos/engine_soft_demo",
     "demos/ecs_bench",
     "demos/render_offscreen",
     "demos/hello_kenga",
+    "demos/hello_2d",
 ]
 
 [workspace.package]
@@ -47,6 +49,7 @@ kengai_particles = { version = "0.1.0", path = "crates/particles" }
 kengai_decals = { version = "0.1.0", path = "crates/decals" }
 renderer_wgpu = { version = "0.1.0", path = "crates/renderer_wgpu" }
 renderer_gpu = { version = "0.1.0", path = "crates/renderer_gpu" }
+renderer_2d = { version = "0.1.0", path = "crates/renderer_2d" }
 asset_gltf = { version = "0.1.0", path = "crates/asset_gltf" }
 audio_rodio = { version = "0.1.0", path = "crates/audio_rodio" }
 script_rhai = { version = "0.1.0", path = "crates/script_rhai" }

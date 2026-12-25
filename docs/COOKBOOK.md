@@ -213,3 +213,27 @@ decals.add(Decal::new([0.0, 0.02, 0.0], [0.0, 1.0, 0.0], 3.2, [0.02, 0.02, 0.03,
 gpu.set_particles(&inst.iter().map(|p| renderer_gpu::ParticleInstance { pos: p.pos, size: p.size, color: p.color }).collect::<Vec<_>>());
 gpu.set_decals(&decals.iter().map(|d| renderer_gpu::DecalInstance { pos: d.pos, normal: d.normal, size: d.size, color: d.color }).collect::<Vec<_>>());
 ```
+
+## 11. 2D-сцена (`renderer_2d`)
+
+```rust
+use renderer_2d::{Atlas, Camera2D, Config2D, DrawList, FilterMode, Rect, Renderer2D, TileMap};
+
+let atlas = Atlas::from_grid_png(include_bytes!("atlas.png"), 16, 16)?;
+let mut r = Renderer2D::new()?;
+let atlas_tex = r.create_texture(&atlas.texture);
+let camera = Camera2D::new([300.0, 186.0], 1.0); // центр мира, zoom 1: 1 юнит = 1 виртуальный пиксель
+
+let mut draw = DrawList::new();
+// Параллакс-фон: parallax 0.15 — движется медленнее мира; 0 — прибит к экрану, 1 — мир.
+draw.push_texture(bg_tex, Rect::new(-24.0, -14.0, 688.0, 388.0), [1.0; 4], [0.15, 0.10], -10.0);
+// Тайлмап с отсечением по видимой области (0 = пусто, v > 0 = регион атласа v).
+draw.push_tilemap(atlas_tex, &atlas, &map, [32.0, 32.0], [0.0, 40.0], &camera,
+                  [640.0, 360.0], [1.0, 1.0], [1.0; 4], 0.0);
+// Спрайт из атласа (тайл 8) с tint и z-порядком.
+draw.push_atlas_tile(atlas_tex, &atlas, 8, Rect::new(128.0, 232.0, 32.0, 32.0), [1.0; 4], [1.0, 1.0], 2.0);
+
+let cfg = Config2D { virtual_size: [640, 360], output_size: [1280, 720],
+                     filter: FilterMode::Nearest, integer_scale: true, clear: [0.02, 0.03, 0.08, 1.0] };
+let pixels: &[u32] = r.render(&draw, &camera, &cfg)?; // ARGB 1280×720
+```

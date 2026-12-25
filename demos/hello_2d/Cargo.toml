@@ -1,0 +1,9 @@
+[package]
+name = "hello_2d"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Minimal KengaAI Engine 2D example: parallax background, tilemap, sprites and atlas through renderer_2d (offscreen 1280x720 PPM)"
+
+[dependencies]
+renderer_2d.workspace = true

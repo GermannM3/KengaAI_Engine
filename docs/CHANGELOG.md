@@ -1,6 +1,38 @@
 # Changelog движка KengaAI Engine
 
-## Не выпущено (фаза 33 — частицы и декали)
+## Не выпущено (фаза 34 — renderer_2d: 2D-слой движка)
+
+- `crates/renderer_2d` (новый, 5 unit-тестов): 2D-слой для платформеров/метроидваний:
+  - `Camera2D { pos, zoom }` — ортокамера (y вниз), `view_rect`, `world_to_screen`,
+    `screen_to_world`, матрица `world → NDC`; `Rect` (пересечение/точка);
+  - `Texture` (RGBA8, декодирование PNG/JPEG/… через `image`, `from_image_bytes`,
+    `from_png_path`, `solid`) и `Atlas` — сетка тайлов `tile_w×tile_h` (`region(index)`,
+    `tile_count`) + именованные регионы (`add_region`/`named_region`), `from_grid_png`;
+  - `TileMap { cols, rows, tiles }` (0 = пусто, `v > 0` = регион атласа `v`);
+  - `DrawList` / `Quad { tex, uv, dst, color, parallax, z }`: `push_raw`, `push_sprite`,
+    `push_atlas_tile`, `push_atlas_region`, `push_texture`, `push_tilemap` (отсечение по
+    видимой области слоя; для параллакса — `layer_view_rect` вокруг `camera.pos * parallax`,
+    `parallax` 1 = мир, 0 = экран); сортировка по `(z, текстура)`, батчинг соседних квадов
+    одной текстуры;
+  - `Renderer2D` (wgpu, собственное устройство, `quad.wgsl` + `blit.wgsl`): рендер в текстуру
+    виртуального разрешения (`Config2D::virtual_size`, фильтр Nearest/Linear), upscale
+    прямоугольным блитом в `output_size` с сохранением пропорций (letterbox/pillarbox,
+    `integer_scale`), `create_texture`, readback ARGB `u32`, счётчики `last_quads`/`last_batches`/
+    `last_ms`.
+  - Тесты: проекция/конверсии камеры; PNG-декодирование и сетка/имена атласа; отсечение
+    тайлмапа и параллакс-области; сортировка/батчинг и геометрия квадов; UV-хелперы спрайтов.
+- `demos/hello_2d` (новый пример): пиксель-арт атлас 128×64 (PNG) и фон 320×180 (PNG,
+  генератор `tools/gen_hello2d_assets.py`), сцена 22×12 тайлов (трава/земля/камень/вода/
+  платформы/кирпич/лампа/лиана), герой с tint-двойником, слизни, искры; 640×360 → 1280×720
+  nearest ×2, 105 квадов, 2 батча; проверен запуском (скриншот `reports/hello_2d.png` в
+  NEPTUNE), letterbox на 1000×700 — чёрные поля.
+- CI: `cargo check`/`cargo test` включают `-p renderer_2d`, примеры собираются с `hello_2d`.
+- Документация: README (крейт, пример, интеграция), `docs/ARCHITECTURE.md` (раздел «2D-слой»),
+  `docs/COOKBOOK.md` (рецепт 11), `docs/ROADMAP.md` (задел под 2D-метроидванию: renderer_2d
+  и hello_2d — сделано; остальное в списке), `GETTING_STARTED`/`CONTRIBUTING` (5 тестов
+  renderer_2d), `docs/CHANGELOG.md`.
+
+## 1a5b093 — фаза 33: частицы и декали
 
 - `crates/particles` (`kengai_particles`, новый): `Particle { pos, vel, age, life, size0, size1,
   color0, color1, gravity, drag }` (+ `new`, `with_gravity`, `with_drag`, `t`, `is_alive`),

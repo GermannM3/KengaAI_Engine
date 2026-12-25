@@ -14,11 +14,11 @@
 ```bash
 cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu \
             -p kengai_physics -p scene_editor -p animation -p kengai_cloth
-cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals
+cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p renderer_2d
 ```
 
 Ожидаемые результаты тестов: `asset_gltf` 4/4, `kengai_physics` 10/10, `renderer_gpu` 3/3,
-`scene_editor` 9/9, `animation` 6/6, `kengai_cloth` 3/3, `kengai_particles` 4/4, `kengai_decals` 3/3.
+`scene_editor` 9/9, `animation` 6/6, `kengai_cloth` 3/3, `kengai_particles` 4/4, `kengai_decals` 3/3, `renderer_2d` 5/5.
 
 ## Первый кадр: `hello_kenga`
 
@@ -30,6 +30,17 @@ cargo run --release -p hello_kenga --offline -- hello_kenga.ppm
 источник света и SSAO, рендерит один кадр 1280×720 через `renderer_gpu` (при отсутствии GPU —
 через `renderer_soft`) и сохраняет бинарный PPM. Пример целиком — в
 [`demos/hello_kenga/src/main.rs`](../demos/hello_kenga/src/main.rs).
+
+## Первый 2D-кадр: `hello_2d`
+
+```bash
+cargo run --release -p hello_2d --offline -- hello_2d.ppm
+```
+
+Сцена на `renderer_2d`: пиксель-арт атлас (PNG) и фон-параллакс, тайлмап 22×12 с отсечением,
+спрайты героя/слизней/искр, tint и z-порядок; кадр рендерится в виртуальные 640×360 и
+масштабируется ×2 (nearest, integer) в 1280×720. Пример — в
+[`demos/hello_2d/src/main.rs`](../demos/hello_2d/src/main.rs), ассеты — `tools/gen_hello2d_assets.py`.
 
 ## Свой проект
 

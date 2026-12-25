@@ -7,13 +7,13 @@
 cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu \
             -p kengai_physics -p scene_editor -p animation -p kengai_cloth
 # unit-тесты (без GPU)
-cargo test -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals
+cargo test -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p renderer_2d
 # минимальный пример (offscreen-рендер, нужен Vulkan/DX12 или сработает CPU-фолбэк)
 cargo run --release -p hello_kenga --offline -- hello_kenga.ppm
 ```
 
 Тесты должны быть зелёными до отправки PR: `asset_gltf` 4, `kengai_physics` 10, `renderer_gpu` 3,
-`scene_editor` 9, `animation` 6, `kengai_cloth` 3, `kengai_particles` 4, `kengai_decals` 3.
+`scene_editor` 9, `animation` 6, `kengai_cloth` 3, `kengai_particles` 4, `kengai_decals` 3, `renderer_2d` 5.
 
 ## Правила
 

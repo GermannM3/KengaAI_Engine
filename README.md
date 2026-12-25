@@ -16,9 +16,10 @@
 
 ```bash
 cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu \
-            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals
-cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals
-cargo run --release -p hello_kenga --offline -- hello_kenga.ppm   # первый кадр: сцена → PPM (GPU/CPU)
+            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p renderer_2d
+cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p renderer_2d
+cargo run --release -p hello_kenga --offline -- hello_kenga.ppm   # первый 3D-кадр: сцена → PPM (GPU/CPU)
+cargo run --release -p hello_2d --offline -- hello_2d.ppm         # первый 2D-кадр: тайлмап + параллакс + спрайты → PPM
 ```
 
 ## Документация
@@ -30,7 +31,7 @@ cargo run --release -p hello_kenga --offline -- hello_kenga.ppm   # первый
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — честный статус относительно Unity-пробелов (что сделано, что осталось);
 - [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) — сборка, тесты, стиль, коммиты;
 - [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — история изменений движка;
-- минимальный пример: [`demos/hello_kenga`](demos/hello_kenga/src/main.rs) (сцена в коде → кадр 1280×720 с точечным светом, SSAO и CPU-фолбэком);
+- минимальные примеры: [`demos/hello_kenga`](demos/hello_kenga/src/main.rs) (3D: сцена в коде → кадр 1280×720 с точечным светом, SSAO и CPU-фолбэком) и [`demos/hello_2d`](demos/hello_2d/src/main.rs) (2D: тайлмап, параллакс, атлас, спрайты через `renderer_2d`);
 - CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (check основных крейтов + unit-тесты + сборка примеров).
 
 Подключение в новом проекте (пути относительно папки движка):
@@ -55,6 +56,7 @@ bytemuck = { version = "1", features = ["derive"] }
 | Крейт | Версия | Назначение |
 |---|---|---|
 | `crates/engine_core` | 0.1.2 | Математика (`Mat4`), `Scene`/`Node`/`Mesh`, анимационные клипы (`AnimationClip`, `AnimationTrack`, `BlendMode`), скелеты (`Node.skin`, `Scene::skin_roots`/`skin_palettes`, `Mesh::joints`/`weights`), `Assets`/`AssetRegistry`, 2D-физика. |
+| `crates/renderer_2d` | 0.1.0 | 2D-слой движка: ортокамера `Camera2D` (y вниз, zoom, `world_to_screen`/`screen_to_world`/`view_rect`), `Texture` (PNG/… через `image`, RGBA8), `Atlas` (сетка тайлов + именованные регионы), `TileMap` (0 = пусто), `DrawList` (спрайты, тайлы/регионы, тайлмапы с отсечением по видимой области, параллакс-слои `parallax` 0..1, tint, сортировка по `(z, текстура)` и батчинг), `Renderer2D` на wgpu: рендер в виртуальное разрешение (nearest/linear), upscale с сохранением пропорций (letterbox/pillarbox, целочисленный масштаб), readback ARGB. Всё офлайн, без окна. 5 unit-тестов. |
 | `crates/renderer_gpu` | 0.1.0 | GPU-рендер на `wgpu 29`: HDR-таргет, карта теней с PCF, процедурный PBR-шейдинг (16 материалов), GPU-скиннинг (LBS до 4 костей на вершину в вершинном шейдере), до 16 динамических точечных источников, SSAO, LOD-отсечение, FX-проход (`fx.wgsl`: аддитивные билборды частиц `set_particles` и alpha-декали `set_decals`, счётчики `last_particles`/`last_decals`), ACES-тонмаппинг, bloom, виньетка, туман, offscreen-рендер и блит UI с сохранением пропорций 16:9 (letterbox/pillarbox). Камера: порядок поворотов pitch→yaw (как в `render.rs::cam_forward`, без крена/переворота при ненулевом yaw). Узлы с нулевым масштабом (`s = [0,0,0]`) пропускаются — так скрываются невыбранные оружия и спящие оболочки боссов. |
 | `crates/renderer_soft` | 0.2.0 | Многопоточный CPU-растеризатор: LUT sRGB↔linear, PBR-слои, настраиваемый туман/дальность (`RenderConfig`), `render_scene_argb_over` (сцена поверх готового фона), а также прежний API (`render_scene`, `render_scene_rgb*`, `render_scene_argb_into*`). Аварийный фолбэк без GPU. |
 | `crates/asset_gltf` | 0.1.0 | Загрузчик glTF/GLB: узлы, меши, материалы, скелеты (`JOINTS_0`/`WEIGHTS_0`, `inverseBindMatrices`), сборка `Scene`; **анимации** (`animations`): каналы T/R/S → `LoadedAnimation`/`LoadedAnimTrack` с ключами 30 Гц (LINEAR со slerp, STEP, CUBICSPLINE по Hermite; кватернионы → эйлеры порядка рендера `Rz*Ry*Rx` с развёрткой), `LoadedAnimation::to_clip` → `engine_core::AnimationClip`. 4 unit-теста. |
@@ -71,7 +73,7 @@ bytemuck = { version = "1", features = ["derive"] }
 |---|---|
 | `crates/engine_ecs`, `crates/script_rhai`, `crates/input` | Компилируются (`cargo check`). |
 | `crates/audio_rodio`, `crates/physics_rapier`, `crates/renderer_wgpu` | Устаревшие версии (написаны под старые API `rodio`/`rapier3d`/`wgpu 0.20`); требуют миграции на актуальные зависимости workspace. В NEPTUNE не используются (вместо них — `kengai_physics` и `renderer_gpu`). |
-| `demos/hello_kenga`, `demos/engine_soft_demo`, `demos/kengaquest`, `demos/ecs_bench`, `demos/render_offscreen` | Компилируются (`cargo check`); `hello_kenga` — минимальный пример для нового проекта, `render_offscreen` — CPU-рендер сцены в PNG. |
+| `demos/hello_kenga`, `demos/hello_2d`, `demos/engine_soft_demo`, `demos/kengaquest`, `demos/ecs_bench`, `demos/render_offscreen` | Компилируются (`cargo check`); `hello_kenga` — минимальный 3D-пример для нового проекта, `hello_2d` — минимальный 2D-пример (тайлмап, параллакс, атлас, спрайты `renderer_2d`, проверен запуском), `render_offscreen` — CPU-рендер сцены в PNG. |
 
 ## Пример: физика (`kengai_physics`)
 
@@ -136,6 +138,7 @@ render_scene_argb_over(&scene, &assets, w, h, /*ssaa*/ 2, &background, &mut out,
 - `animation` и `kengai_cloth` (фаза 28): новые крейты — рантайм скелетной анимации (сэмплирование, кроссфейд-микшер, граф состояний) и verlet-ткань (сетка с ограничениями, ветром, коллайдерами и генерацией меша). `renderer_gpu::update_mesh(name, mesh)` переиспользует буферы через `write_buffer` для динамических мешей.
 - Экосистема (фаза 29): `docs/` (старт, архитектура, cookbook, roadmap, contributing, changelog), минимальный пример `demos/hello_kenga`, починен `demos/render_offscreen` (`image`/`serde`/`serde_json`), CI `.github/workflows/ci.yml`, README с разделом «Документация».
 - Импорт glTF-анимаций (фаза 31): `asset_gltf` читает `animations` (LINEAR/STEP/CUBICSPLINE → линейные эйлеровы ключи 30 Гц, `quat_to_euler`/`euler_to_quat` в порядке рендера, `to_clip`/`animation_clips`), 4 unit-теста (CI теперь гоняет и `asset_gltf`); в игре NEPTUNE герой, пешеходы и NPC переведены на клипы `idle/walk/run/ride/wave` из `char_anims.glb` (генератор `tools/gen_anim_glb.py`), сэмплирование через `animation::eval_clip`.
+- 2D-слой (фаза 34): новый крейт `renderer_2d` (ортокамера, PNG-атласы, тайлмапы с отсечением, параллакс, батчинг по текстурам, виртуальное разрешение + letterbox, readback; 5 тестов) и демо `demos/hello_2d` (пиксель-арт сцена 640×360 → 1280×720: фон-параллакс, тайлмап 22×12, герой, слизни, искры, башня; `reports/hello_2d.png` в NEPTUNE); CI гоняет тесты `renderer_2d` и собирает `hello_2d`.
 - Частицы и декали (фаза 33): новые крейты `kengai_particles` (CPU-пул, детерминированный `burst`, гравитация/сопротивление, интерполяция размера/цвета; 4 теста) и `kengai_decals` (кольцевой буфер, `tangent_basis`, углы квада; 3 теста); `renderer_gpu` — FX-проход `fx.wgsl` (аддитивные билборды частиц и alpha-декали, `set_particles`/`set_decals`, `last_particles`/`last_decals`); CI гоняет тесты новых крейтов. В NEPTUNE: `game/src/fx.rs` (взрывы машин, вспышки дула, искры урона, выхлоп скутера, подпалины-декали), `--fxtest` 20/0.
 - Слои анимации (фаза 32): `animation::eval_layers` + `AnimLayer { clip, time, weight }` — Set-дорожки слоя блендят текущую позу к цели по весу, Add-дорожки добавляют `weight * value`; 6 unit-тестов. В NEPTUNE оставшиеся оверлеи героя и NPC (aim + pitch-рампы aim_up/aim_down, reload, fire, recoil_aim, hit, knock, talk, wave) перенесены в клипы-слои `char_anims.glb` (14 клипов, 319 496 байт), процедурные веса и look-at головы NPC остались в игре.
 
@@ -143,7 +146,8 @@ render_scene_argb_over(&scene, &assets, w, h, /*ssaa*/ 2, &background, &mut out,
 
 - `crates/` — крейты движка (см. таблицы выше)
 - `docs/` — документация: старт, архитектура, cookbook, roadmap, contributing, changelog
-- `demos/hello_kenga` — минимальный пример (основа для нового проекта: `docs/GETTING_STARTED.md`)
+- `demos/hello_kenga` — минимальный 3D-пример (основа для нового проекта: `docs/GETTING_STARTED.md`)
+- `demos/hello_2d` — минимальный 2D-пример: тайлмап + параллакс + атлас + спрайты на `renderer_2d`
 - `demos/` — другие примеры: `kengaquest` (мини-игра на `engine_core` + `renderer_soft`), `engine_soft_demo`, `ecs_bench`, `render_offscreen`
 - `.github/workflows/ci.yml` — CI: check + unit-тесты логических крейтов + сборка примеров
 - `studio/` — нативное приложение-редактор (`kenga_studio`, `wry`/`tao`)
