@@ -71,8 +71,15 @@ STEP, CUBICSPLINE (Hermite по касаниям glTF; для вращений �
 looping, resolve)` / `LoadedGltf::animation_clips` дают `engine_core::AnimationClip` с `node_id`
 по имени узла (или через `resolve(node_index, node_name)`). В игре NEPTUNE клипы
 `char_anims.glb` (idle/walk/run/ride/wave) сэмплируются `animation::eval_clip` поверх rest-TRS
-скелета (`game/src/anim.rs`) и преобразуются в `skin::Pose`; реактивные слои (прицел, отдача,
-удар, перезарядка, речь, взгляд) остаются процедурными оверлеями.
+скелета (`game/src/anim.rs`) и преобразуются в `skin::Pose`.
+
+Слои (`eval_layers`): `AnimLayer { clip, time, weight }` применяются к базовой позе по порядку:
+`Set`-дорожки слоя блендят текущую позу к значению клипа по весу (override: 0 — база, 1 — цель),
+`Add`-дорожки добавляют `weight * value` (аддитивный слой), вес 0 — no-op. В NEPTUNE так наложены
+оверлеи `aim` (+ `aim_up`/`aim_down` — линейные рампы наклона по pitch), `reload`, `fire`,
+`recoil_aim`, `hit`, `knock`, `talk`, `wave`; glTF не хранит признак аддитивности, поэтому
+какие кости в оверлейном клипе — Set, а какие Add, задаёт таблица `set_bones_for` в `anim.rs`.
+Взгляд головы NPC на игрока остаётся рантайм-оверрайдом (`apply_head_look`).
 
 ## Ткань (`kengai_cloth`)
 

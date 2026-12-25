@@ -1,6 +1,27 @@
 # Changelog движка KengaAI Engine
 
-## Не выпущено (фаза 31 — импорт glTF-анимаций, клипы персонажей)
+## Не выпущено (фаза 32 — слои анимации, оверлеи персонажей на клипах)
+
+- `crates/animation`:
+  - `AnimLayer { clip, time, weight }` и `eval_layers(base, index, layers) -> Vec<Trs>`:
+    слои применяются по порядку; `BlendMode::Set` — блендинг текущей позы к значению клипа по
+    весу (override), `BlendMode::Add` — аддитивно `weight * value`; вес 0 — no-op; веса
+    клампятся в 0..1.
+  - Тест `layers_blend_override_and_scale_additive`: override 0.5, аддитивный слой с весом 0.4,
+    порядок слоёв, нулевой вес и пустой список. Тесты 5 → 6.
+- Документация: README (описание слоёв), `docs/ARCHITECTURE.md` (слои и таблица Set/Add для
+  оверлейных клипов), `docs/COOKBOOK.md` (рецепт 5 — пример `eval_layers`), `docs/ROADMAP.md`
+  (анимация: оверлеи на клипах-слоях; остались look-at головы NPC, IK, blend trees),
+  `GETTING_STARTED`/`CONTRIBUTING` (6 тестов animation), `docs/CHANGELOG.md`.
+- Игра NEPTUNE (в составе rc20): `tools/gen_anim_glb.py` дополнен 10 оверлейными клипами
+  (`aim`, `reload`, `fire`, `recoil_aim`, `hit`, `knock`, `aim_up`, `aim_down`, `talk`, `wave`),
+  всего 14 клипов (319 496 байт); `game/src/anim.rs` — `apply_layers`, `smooth`, таблица
+  `set_bones_for` (Set-кости для `aim`/`reload`/`wave`, остальные дорожки Add); `hero_pose`,
+  `world.rs` (reload/knock/wave героя, talk/wave NPC) используют клипы-слои вместо
+  процедурных оверлеев; процедурные функции `skin.rs` остались запасным путём и эталоном для
+  `--skintest` (86 проверок: 14 клипов, сверка базовых поз и 11 сценариев слоёв с эталоном).
+
+## 442bcaa / 85e4d8e — фаза 31: импорт glTF-анимаций, клипы персонажей
 
 - `crates/asset_gltf`:
   - `LoadedGltf::animations: Vec<LoadedAnimation>`; `LoadedAnimation { name, length, tracks }`;

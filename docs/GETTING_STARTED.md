@@ -18,7 +18,7 @@ cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p a
 ```
 
 Ожидаемые результаты тестов: `asset_gltf` 4/4, `kengai_physics` 10/10, `renderer_gpu` 3/3,
-`scene_editor` 9/9, `animation` 5/5, `kengai_cloth` 3/3.
+`scene_editor` 9/9, `animation` 6/6, `kengai_cloth` 3/3.
 
 ## Первый кадр: `hello_kenga`
 

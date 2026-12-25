@@ -411,6 +411,62 @@ impl AnimGraph {
 }
 
 // ---------------------------------------------------------------------------
+// Weighted animation layers
+// ---------------------------------------------------------------------------
+
+/// One weighted layer applied over a base pose by [`eval_layers`].
+#[derive(Clone, Copy)]
+pub struct AnimLayer<'a> {
+    pub clip: &'a AnimationClip,
+    pub time: f32,
+    pub weight: f32,
+}
+
+/// Evaluate weighted layers in order over `base`:
+/// - `BlendMode::Set` tracks blend the running pose toward the clip value by
+///   `weight` (override layer: 0 = keep base, 1 = full target);
+/// - `BlendMode::Add` tracks add `weight * value` (additive layer).
+/// Weight 0 leaves the pose untouched. Node ids are resolved through `index`.
+pub fn eval_layers(base: &[Trs], index: &HashMap<String, usize>, layers: &[AnimLayer<'_>]) -> Vec<Trs> {
+    let mut out = base.to_vec();
+    for layer in layers {
+        let w = layer.weight.clamp(0.0, 1.0);
+        if w <= 1e-6 {
+            continue;
+        }
+        for tr in &layer.clip.tracks {
+            let Some(&i) = index.get(tr.node_id.as_str()) else { continue };
+            if i >= out.len() || i >= base.len() {
+                continue;
+            }
+            let Some(v) = sample_keys(&tr.keys, layer.time) else { continue };
+            let cur = &mut out[i];
+            match (tr.mode, tr.path) {
+                (BlendMode::Set, AnimPath::T) => blend3(&mut cur.t, v, w),
+                (BlendMode::Set, AnimPath::R) => blend3(&mut cur.r, v, w),
+                (BlendMode::Set, AnimPath::S) => blend3(&mut cur.s, v, w),
+                (BlendMode::Add, AnimPath::T) => add3(&mut cur.t, v, w),
+                (BlendMode::Add, AnimPath::R) => add3(&mut cur.r, v, w),
+                (BlendMode::Add, AnimPath::S) => add3(&mut cur.s, v, w),
+            }
+        }
+    }
+    out
+}
+
+fn blend3(dst: &mut [f32; 3], v: [f32; 3], w: f32) {
+    for c in 0..3 {
+        dst[c] += (v[c] - dst[c]) * w;
+    }
+}
+
+fn add3(dst: &mut [f32; 3], v: [f32; 3], w: f32) {
+    for c in 0..3 {
+        dst[c] += v[c] * w;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -558,5 +614,61 @@ mod tests {
         assert!((p[0].r[1] - 0.5).abs() < 1e-5, "additive rotation: {:?}", p[0].r);
         apply_pose(&mut scene, &index, &p);
         assert!((scene.nodes[0].r[1] - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn layers_blend_override_and_scale_additive() {
+        let (scene, index) = scene_one();
+        let base = scene_base(&scene);
+        let set_clip = AnimationClip {
+            name: "aim".to_string(),
+            length: 1.0,
+            looping: false,
+            tracks: vec![AnimationTrack {
+                node_id: "arm".to_string(),
+                path: AnimPath::R,
+                mode: BlendMode::Set,
+                keys: vec![key(0.0, [1.0, 2.0, 3.0])],
+            }],
+        };
+        let add_clip = AnimationClip {
+            name: "fire".to_string(),
+            length: 1.0,
+            looping: false,
+            tracks: vec![AnimationTrack {
+                node_id: "arm".to_string(),
+                path: AnimPath::R,
+                mode: BlendMode::Add,
+                keys: vec![key(0.0, [0.5, 0.0, -0.25])],
+            }],
+        };
+        // Override layer blends base (0) toward target [1,2,3] by weight.
+        let p = eval_layers(&base, &index, &[AnimLayer { clip: &set_clip, time: 0.0, weight: 0.5 }]);
+        assert!(
+            (p[0].r[0] - 0.5).abs() < 1e-5 && (p[0].r[1] - 1.0).abs() < 1e-5 && (p[0].r[2] - 1.5).abs() < 1e-5,
+            "override weight 0.5: {:?}",
+            p[0].r
+        );
+        // Additive layer is scaled by weight: 0.4 * [0.5, 0, -0.25] = [0.2, 0, -0.1].
+        let p2 = eval_layers(&base, &index, &[AnimLayer { clip: &add_clip, time: 0.0, weight: 0.4 }]);
+        assert!((p2[0].r[0] - 0.2).abs() < 1e-5 && p2[0].r[1].abs() < 1e-6 && (p2[0].r[2] + 0.1).abs() < 1e-5, "add weight 0.4: {:?}", p2[0].r);
+        // Layers apply in order: override first, additive second.
+        let p3 = eval_layers(
+            &base,
+            &index,
+            &[
+                AnimLayer { clip: &set_clip, time: 0.0, weight: 0.5 },
+                AnimLayer { clip: &add_clip, time: 0.0, weight: 1.0 },
+            ],
+        );
+        assert!(
+            (p3[0].r[0] - 1.0).abs() < 1e-5 && (p3[0].r[1] - 1.0).abs() < 1e-5 && (p3[0].r[2] - 1.25).abs() < 1e-5,
+            "stacked layers: {:?}",
+            p3[0].r
+        );
+        // Weight 0 and unknown nodes are no-ops.
+        let p4 = eval_layers(&base, &index, &[AnimLayer { clip: &set_clip, time: 0.0, weight: 0.0 }]);
+        assert!(p4[0].r.iter().all(|v| v.abs() < 1e-6));
+        assert_eq!(eval_layers(&base, &index, &[]).len(), base.len());
     }
 }

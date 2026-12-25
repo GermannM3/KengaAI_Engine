@@ -105,6 +105,19 @@ let pose = graph.sample(&base, &index);
 animation::apply_pose(&mut scene, &index, &pose);
 ```
 
+Взвешенные слои поверх базовой позы (`Set` — override-блендинг к цели по весу, `Add` —
+аддитивно `weight * value`; вес 0 — no-op):
+
+```rust
+use animation::{eval_layers, AnimLayer};
+let layers = [
+    AnimLayer { clip: &aim_clip, time: 0.0, weight: 0.8 },   // Set-дорожки рук + Add-дорожки корпуса
+    AnimLayer { clip: &pitch_clip, time: 0.4, weight: 0.8 }, // Add-рампы наклона от pitch
+    AnimLayer { clip: &recoil_clip, time: 0.0, weight: 0.5 }, // Add-отдача
+];
+let posed = eval_layers(&rest_trs, &name_to_bone, &layers);
+```
+
 ## 6. Ткань
 
 ```rust
