@@ -46,6 +46,23 @@ impl Default for PointLight {
     }
 }
 
+/// One render-ready particle billboard (additive, camera-facing).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ParticleInstance {
+    pub pos: [f32; 3],
+    pub size: f32,
+    pub color: [f32; 4],
+}
+
+/// One render-ready surface decal (alpha-blended quad oriented by `normal`).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct DecalInstance {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub size: f32,
+    pub color: [f32; 4],
+}
+
 #[derive(Clone)]
 pub struct GpuConfig {
     pub quality: usize,
@@ -172,6 +189,56 @@ fn instance_layout() -> wgpu::VertexBufferLayout<'static> {
         attributes: &I_ATTRS,
     }
 }
+
+// FX vertex formats: 6 vertices per particle/decal (two triangles, corners in -1..1).
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct FxParticleVertex {
+    center: [f32; 3],
+    corner: [f32; 2],
+    size: f32,
+    color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct FxDecalVertex {
+    center: [f32; 3],
+    corner: [f32; 2],
+    normal: [f32; 3],
+    size: f32,
+    color: [f32; 4],
+}
+
+const PART_ATTRS: [wgpu::VertexAttribute; 4] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32, 3 => Float32x4];
+const DECAL_ATTRS: [wgpu::VertexAttribute; 5] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x3, 3 => Float32, 4 => Float32x4];
+
+fn particle_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<FxParticleVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &PART_ATTRS,
+    }
+}
+
+fn decal_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<FxDecalVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &DECAL_ATTRS,
+    }
+}
+
+const QUAD_CORNERS: [[f32; 2]; 6] = [
+    [-1.0, -1.0],
+    [1.0, -1.0],
+    [1.0, 1.0],
+    [-1.0, -1.0],
+    [1.0, 1.0],
+    [-1.0, 1.0],
+];
 
 struct GpuMesh {
     vb: wgpu::Buffer,
@@ -520,6 +587,14 @@ pub struct GpuRenderer {
     main_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     final_pipeline: wgpu::RenderPipeline,
+    decal_pipeline: wgpu::RenderPipeline,
+    particle_pipeline: wgpu::RenderPipeline,
+    fx_layout: wgpu::BindGroupLayout,
+    fx_bg: wgpu::BindGroup,
+    fx_vb: wgpu::Buffer,
+    fx_cap: usize,
+    particles: Vec<ParticleInstance>,
+    decals: Vec<DecalInstance>,
 
     shadow_view: wgpu::TextureView,
     shadow_bg: wgpu::BindGroup,
@@ -548,6 +623,10 @@ pub struct GpuRenderer {
     pub last_instances: usize,
     /// Instances skipped this frame by the renderer-side distance LOD cull.
     pub last_lod_culled: usize,
+    /// Particle billboards drawn in the last frame.
+    pub last_particles: usize,
+    /// Surface decals drawn in the last frame.
+    pub last_decals: usize,
 }
 
 impl GpuRenderer {
@@ -784,6 +863,10 @@ impl GpuRenderer {
             label: Some("neptune_post_wgsl"),
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("post.wgsl"))),
         });
+        let fx_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("neptune_fx_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("fx.wgsl"))),
+        });
 
         let shadow_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow_pl"),
@@ -804,6 +887,33 @@ impl GpuRenderer {
             label: Some("sky_pl"),
             bind_group_layouts: &[Some(&frame_layout), Some(&sky_layout)],
             immediate_size: 0,
+        });
+        // FX (particles + decals): own bind group with just the frame uniform.
+        let fx_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fx_layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(std::mem::size_of::<FrameUbo>() as u64),
+                },
+                count: None,
+            }],
+        });
+        let fx_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("fx_pl"),
+            bind_group_layouts: &[Some(&fx_layout)],
+            immediate_size: 0,
+        });
+        let fx_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fx_bg"),
+            layout: &fx_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame_buf.as_entire_binding(),
+            }],
         });
 
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -955,6 +1065,84 @@ impl GpuRenderer {
             cache: None,
         });
 
+        let fx_primitive = wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            unclipped_depth: false,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            conservative: false,
+        };
+        let fx_depth = wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        };
+        let decal_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("decal_pipeline"),
+            layout: Some(&fx_pl),
+            vertex: wgpu::VertexState {
+                module: &fx_sm,
+                entry_point: Some("vs_decal"),
+                compilation_options: Default::default(),
+                buffers: &[decal_layout()],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &fx_sm,
+                entry_point: Some("fs_decal"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: fx_primitive,
+            depth_stencil: Some(fx_depth.clone()),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let particle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("particle_pipeline"),
+            layout: Some(&fx_pl),
+            vertex: wgpu::VertexState {
+                module: &fx_sm,
+                entry_point: Some("vs_particle"),
+                compilation_options: Default::default(),
+                buffers: &[particle_layout()],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &fx_sm,
+                entry_point: Some("fs_particle"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: fx_primitive,
+            depth_stencil: Some(fx_depth),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         // Shadow map.
         let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadow_map"),
@@ -1023,6 +1211,13 @@ impl GpuRenderer {
             mapped_at_creation: false,
         });
         let inst_cap = (INST_STRIDE * 256).max(4096) as usize;
+        let fx_vb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fx_vertices"),
+            size: 4096,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fx_cap = 4096usize;
 
         Ok(Self {
             instance,
@@ -1043,6 +1238,14 @@ impl GpuRenderer {
             main_pipeline,
             sky_pipeline,
             final_pipeline,
+            decal_pipeline,
+            particle_pipeline,
+            fx_layout,
+            fx_bg,
+            fx_vb,
+            fx_cap,
+            particles: Vec::new(),
+            decals: Vec::new(),
             shadow_view,
             shadow_bg,
             shadow_sampler,
@@ -1064,7 +1267,27 @@ impl GpuRenderer {
             last_ms: 0.0,
             last_instances: 0,
             last_lod_culled: 0,
+            last_particles: 0,
+            last_decals: 0,
         })
+    }
+
+    /// Replace the particle billboards drawn by the next `render()` call.
+    pub fn set_particles(&mut self, particles: &[ParticleInstance]) {
+        self.particles.clear();
+        self.particles.extend_from_slice(particles);
+    }
+
+    /// Replace the surface decals drawn by the next `render()` call.
+    pub fn set_decals(&mut self, decals: &[DecalInstance]) {
+        self.decals.clear();
+        self.decals.extend_from_slice(decals);
+    }
+
+    /// Remove all particles and decals.
+    pub fn clear_fx(&mut self) {
+        self.particles.clear();
+        self.decals.clear();
     }
 
     fn make_shadow_bg(
@@ -1638,6 +1861,57 @@ impl GpuRenderer {
             eprintln!("[gpu-debug] mesh keys sample: {:?}", self.meshes.keys().take(8).collect::<Vec<_>>());
         }
 
+        // FX geometry: decal quads then particle billboards (6 vertices each).
+        self.last_decals = self.decals.len();
+        self.last_particles = self.particles.len();
+        let mut decal_verts: Vec<FxDecalVertex> = Vec::with_capacity(self.decals.len() * 6);
+        for d in &self.decals {
+            let n = normalize(d.normal);
+            let c = [d.pos[0] + n[0] * 0.02, d.pos[1] + n[1] * 0.02, d.pos[2] + n[2] * 0.02];
+            for corner in QUAD_CORNERS {
+                decal_verts.push(FxDecalVertex {
+                    center: c,
+                    corner,
+                    normal: n,
+                    size: d.size,
+                    color: d.color,
+                });
+            }
+        }
+        let mut particle_verts: Vec<FxParticleVertex> = Vec::with_capacity(self.particles.len() * 6);
+        for p in &self.particles {
+            for corner in QUAD_CORNERS {
+                particle_verts.push(FxParticleVertex {
+                    center: p.pos,
+                    corner,
+                    size: p.size,
+                    color: p.color,
+                });
+            }
+        }
+        let decal_bytes = decal_verts.len() * std::mem::size_of::<FxDecalVertex>();
+        let particle_bytes = particle_verts.len() * std::mem::size_of::<FxParticleVertex>();
+        let fx_need = decal_bytes + particle_bytes;
+        if fx_need > 0 {
+            if fx_need > self.fx_cap {
+                let cap = fx_need.next_power_of_two().max(4096);
+                self.fx_vb = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("fx_vertices"),
+                    size: cap as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.fx_cap = cap;
+            }
+            if decal_bytes > 0 {
+                self.queue.write_buffer(&self.fx_vb, 0, bytemuck::cast_slice(&decal_verts));
+            }
+            if particle_bytes > 0 {
+                self.queue
+                    .write_buffer(&self.fx_vb, decal_bytes as u64, bytemuck::cast_slice(&particle_verts));
+            }
+        }
+
         // Encode passes.
         let mut enc = self
             .device
@@ -1719,6 +1993,22 @@ impl GpuRenderer {
                     rp.set_index_buffer(gm.ib.slice(..), wgpu::IndexFormat::Uint32);
                     rp.draw_indexed(0..gm.index_count, 0, 0..*count);
                 }
+            }
+            // FX: surface decals (alpha blended) then additive particle billboards.
+            if decal_bytes > 0 {
+                rp.set_pipeline(&self.decal_pipeline);
+                rp.set_bind_group(0, &self.fx_bg, &[]);
+                rp.set_vertex_buffer(0, self.fx_vb.slice(0..decal_bytes as u64));
+                rp.draw(0..decal_verts.len() as u32, 0..1);
+            }
+            if particle_bytes > 0 {
+                rp.set_pipeline(&self.particle_pipeline);
+                rp.set_bind_group(0, &self.fx_bg, &[]);
+                rp.set_vertex_buffer(
+                    0,
+                    self.fx_vb.slice(decal_bytes as u64..(decal_bytes + particle_bytes) as u64),
+                );
+                rp.draw(0..particle_verts.len() as u32, 0..1);
             }
         }
 

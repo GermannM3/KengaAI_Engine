@@ -190,3 +190,26 @@ if !lib.is_null() {
     // transmute к fn-указателю и вызов...
 }
 ```
+
+## 10. Частицы и декали
+
+```rust
+use kengai_particles::{Particle, ParticleSystem};
+use kengai_decals::{Decal, DecalStore};
+
+let mut particles = ParticleSystem::new(512);
+particles.set_seed(12345); // детерминированный burst
+particles.burst([0.0, 1.0, 0.0], 40, 3.0, 10.0, 0.4, 1.1, 0.22, 0.02,
+                [1.0, 0.72, 0.25, 1.0], [1.0, 0.18, 0.04, 0.0], -9.0, 1.1);
+particles.emit(Particle::new([0.0; 3], [0.0, 2.0, 0.0], 0.6, 0.1, 0.0,
+                             [0.4, 0.9, 1.0, 1.0], [0.2, 0.4, 0.5, 0.0]).with_drag(1.5));
+particles.update(dt);
+let inst = particles.instances(); // { pos, size, color }
+
+let mut decals = DecalStore::new(64);
+decals.add(Decal::new([0.0, 0.02, 0.0], [0.0, 1.0, 0.0], 3.2, [0.02, 0.02, 0.03, 0.82]));
+
+// renderer_gpu: аддитивные билборды + alpha-декали в FX-проходе
+gpu.set_particles(&inst.iter().map(|p| renderer_gpu::ParticleInstance { pos: p.pos, size: p.size, color: p.color }).collect::<Vec<_>>());
+gpu.set_decals(&decals.iter().map(|d| renderer_gpu::DecalInstance { pos: d.pos, normal: d.normal, size: d.size, color: d.color }).collect::<Vec<_>>());
+```

@@ -14,11 +14,11 @@
 ```bash
 cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu \
             -p kengai_physics -p scene_editor -p animation -p kengai_cloth
-cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth
+cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals
 ```
 
 Ожидаемые результаты тестов: `asset_gltf` 4/4, `kengai_physics` 10/10, `renderer_gpu` 3/3,
-`scene_editor` 9/9, `animation` 6/6, `kengai_cloth` 3/3.
+`scene_editor` 9/9, `animation` 6/6, `kengai_cloth` 3/3, `kengai_particles` 4/4, `kengai_decals` 3/3.
 
 ## Первый кадр: `hello_kenga`
 

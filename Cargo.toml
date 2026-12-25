@@ -15,6 +15,8 @@ members = [
     "crates/scene_editor",
     "crates/cloth",
     "crates/animation",
+    "crates/particles",
+    "crates/decals",
     "studio",
     "demos/kengaquest",
     "demos/engine_soft_demo",
@@ -41,6 +43,8 @@ renderer_soft = { version = "0.2.0", path = "crates/renderer_soft" }
 engine_ecs = { version = "0.1.0", path = "crates/engine_ecs" }
 physics_rapier = { version = "0.1.0", path = "crates/physics_rapier" }
 kengai_physics = { version = "0.1.0", path = "crates/kengai_physics" }
+kengai_particles = { version = "0.1.0", path = "crates/particles" }
+kengai_decals = { version = "0.1.0", path = "crates/decals" }
 renderer_wgpu = { version = "0.1.0", path = "crates/renderer_wgpu" }
 renderer_gpu = { version = "0.1.0", path = "crates/renderer_gpu" }
 asset_gltf = { version = "0.1.0", path = "crates/asset_gltf" }

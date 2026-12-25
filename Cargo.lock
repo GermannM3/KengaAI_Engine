@@ -2569,6 +2569,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kengai_decals"
+version = "0.1.0"
+
+[[package]]
+name = "kengai_particles"
+version = "0.1.0"
+
+[[package]]
 name = "kengai_physics"
 version = "0.1.0"
 

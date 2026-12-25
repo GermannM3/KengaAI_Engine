@@ -1,6 +1,32 @@
 # Changelog движка KengaAI Engine
 
-## Не выпущено (фаза 32 — слои анимации, оверлеи персонажей на клипах)
+## Не выпущено (фаза 33 — частицы и декали)
+
+- `crates/particles` (`kengai_particles`, новый): `Particle { pos, vel, age, life, size0, size1,
+  color0, color1, gravity, drag }` (+ `new`, `with_gravity`, `with_drag`, `t`, `is_alive`),
+  `ParticleSystem { particles, capacity }` (`new`, `emit`, детерминированный `burst` на xorshift
+  с равномерным направлением на сфере, `update` — полунеявный Эйлер с гравитацией и
+  экспоненциальным сопротивлением, `instances()` → `ParticleInstance { pos, size, color }`).
+  4 unit-теста.
+- `crates/decals` (`kengai_decals`, новый): `Decal { pos, normal, size, color }` (`new`,
+  `center` с подъёмом на `DECAL_OFFSET`, `corners`), `tangent_basis(normal)` (ортонормированный
+  базис), `DecalStore::new(max)` — кольцевой буфер с перезаписью старейших и `iter()` от старых
+  к новым. 3 unit-теста.
+- `crates/renderer_gpu`: FX-проход `fx.wgsl` — `ParticleInstance`/`DecalInstance`,
+  `set_particles`/`set_decals`/`clear_fx`, аддитивные камера-ориентированные билборды частиц
+  (right/up из `inv_view_proj`) и alpha-декали по нормали (depth test LessEqual, без записи
+  глубины), общий динамический VB, счётчики `last_particles`/`last_decals`; тесты 3/3.
+- CI: `cargo check`/`cargo test` включают `-p kengai_particles -p kengai_decals`.
+- Документация: README (таблица крейтов, renderer_gpu, интеграция), `docs/ARCHITECTURE.md`
+  (FX-проход, разделы частиц и декалей), `docs/COOKBOOK.md` (рецепт 10), `docs/ROADMAP.md`
+  (частицы и декали ✅; SSR/вода/атласы — в остатке), `GETTING_STARTED`/`CONTRIBUTING`
+  (4 + 3 теста), `docs/CHANGELOG.md`.
+- Игра NEPTUNE (в составе rc21): `game/src/fx.rs` (`WorldFx`: взрывы машин — искры, дым,
+  подпалина-декаль; вспышки дула; искры урона; выхлоп скутера), `PhysEvent::Explosion`,
+  `Renderer.fx` + загрузка в `renderer_gpu` каждый кадр, `--fxtest` (20 проверок: частицы,
+  декали, WorldFx, GPU-проход — кадр светлеет, счётчики > 0; скриншот `reports/fx_shot/fx.png`).
+
+## 8e79db1 — фаза 32: слои анимации, оверлеи персонажей на клипах
 
 - `crates/animation`:
   - `AnimLayer { clip, time, weight }` и `eval_layers(base, index, layers) -> Vec<Trs>`:

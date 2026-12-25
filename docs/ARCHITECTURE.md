@@ -43,6 +43,11 @@ engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationCli
 4. **Динамические меши:** `GpuRenderer::update_mesh(name, &Mesh)` переиспользует VB/IB через
    `queue.write_buffer` (например, ткань); `UiBlit` рисует кадр 1280×720 в любой surface с
    сохранением 16:9.
+5. **FX-проход (`fx.wgsl`)** в конце forward-пасса: сначала alpha-декали (`set_decals`,
+   квады по нормали поверхности, depth test LessEqual без записи глубины), затем аддитивные
+   билборды частиц (`set_particles`, камера-ориентированные квады; right/up берутся из
+   `inv_view_proj`). Вершины (6 на квад) собираются на CPU и загружаются в общий динамический
+   VB; счётчики — `last_particles`, `last_decals`.
 
 Uniform-кадр `FrameUbo` (864 байта): `view_proj`, `light_vp`, `cam_pos/time`, `sun_dir/intensity`,
 `sun_color/shadow`, `ambient_top/bot`, `fog_color/near`, `fog_params` (far/exposure/bloom/vignette),
@@ -81,6 +86,22 @@ looping, resolve)` / `LoadedGltf::animation_clips` дают `engine_core::Animat
 какие кости в оверлейном клипе — Set, а какие Add, задаёт таблица `set_bones_for` в `anim.rs`.
 Взгляд головы NPC на игрока остаётся рантайм-оверрайдом (`apply_head_look`).
 
+## Частицы (`kengai_particles`)
+
+`Particle { pos, vel, age, life, size0, size1, color0, color1, gravity, drag }`;
+`ParticleSystem { particles, capacity }`: `emit` (false при заполнении), `burst` (детерминированный
+xorshift: равномерное направление на сфере, скорость/время жизни в диапазоне), `update(dt)`
+(полунеявный Эйлер: гравитация, экспоненциальное сопротивление, удаление мёртвых),
+`instances()` → `ParticleInstance { pos, size, color }` с линейной интерполяцией по возрасту.
+
+## Декали (`kengai_decals`)
+
+`Decal { pos, normal, size, color }` (`new` нормализует нормаль, `center` поднимает квад на
+`DECAL_OFFSET = 0.02`, `corners` — 4 угла); `DecalStore::new(max)` — кольцевой буфер: при
+заполнении перезаписывается старейшая декаль, `iter()` отдаёт от старых к новым;
+`tangent_basis(normal)` — ортонормированный базис (нормаль, касательная, бинормаль), совпадающий
+с вычислением в `fx.wgsl`.
+
 ## Ткань (`kengai_cloth`)
 
 Verlet-сетка `cols × rows`: верхний ряд закреплён на якорях; структурные связи, мягкие диагонали
@@ -113,6 +134,7 @@ JSON без паник; повторяющиеся id в группах проп
 
 ## Ограничения текущей версии
 
-См. [ROADMAP.md](ROADMAP.md): нет импорта glTF-анимаций, drag&drop префабов мышью и
-редактирования свойств материалов/света в редакторе, SSR/частиц/декалей/воды как систем движка, консолей и мобильных платформ;
+См. [ROADMAP.md](ROADMAP.md): нет SSR/отражений и воды как систем движка, drag&drop префабов мышью и
+редактирования свойств материалов/света в редакторе, текстурных атласов частиц и проекции декалей
+на сложную геометрию, консолей и мобильных платформ;
 точечные источники без теней; SSAO depth-only.
