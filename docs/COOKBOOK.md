@@ -282,3 +282,47 @@ SSR включается только на восходящих поверхно
 `inv_view_proj`, `surface_normal` — нормаль из 4 соседних текселей глубины, `ssr_at` — марш
 отражения. По этому же шаблону добавляются новые эффекты (например, SSR на half-res или
 отражения для других материалов с маской).
+
+## 14. Аудио: WAV, микшер, шины, кроссфейд и дакинг (`kengai_audio`)
+
+```rust
+use std::sync::Arc;
+use kengai_audio::*;
+
+// WAV из файла: PCM 8/16/24/32, float 32/64, EXTENSIBLE; моно → стерео.
+let radio = Arc::new(AudioClip::from_wav_file("assets/radio/radio_00.wav")?);
+let voice_line = Arc::new(AudioClip::from_wav_file("assets/radio/radio_05.wav")?);
+let sfx = Arc::new(AudioClip::sine(660.0, 0.15, 44100, 0.4)); // или from_stereo / noise
+
+let mut mixer = AudioMixer::new(44100); // частота вывода (ресемплинг линейный)
+mixer.set_bus_volume(Bus::Music, 0.6);
+mixer.set_bus_volume(Bus::Voice, 1.0);
+// Дакинг: пока играет голос на шине Voice, музыка падает до 40 % (amount 0.6).
+mixer.set_sidechain(Some(SidechainConfig {
+    source: Bus::Voice,
+    target: Bus::Music,
+    amount: 0.6,
+    attack: 0.02,
+    release: 0.35,
+    hold: 0.15,
+}));
+
+let music_id = mixer.play_music(radio.clone(), 0.8, 0.4); // цикл + fade-in 0.4 с
+let params = spatial_params([10.0, 0.0, 0.0], [0.0; 3], [1.0, 0.0, 0.0], 2.0, 30.0, 1.0, Bus::Sfx);
+mixer.play(sfx.clone(), params); // затухание по дистанции + pan вправо
+mixer.play_voice(voice_line.clone(), 1.0);
+
+// Смена трека с кроссфейдом; None — просто погасить музыку.
+mixer.crossfade_music(Some(radio.clone()), 0.8, 0.8);
+
+// В аудио-колбэке/тике: отдать буфер устройству (winmm waveOut / WASAPI / ALSA).
+let mut buf = vec![0.0f32; 512 * 2]; // 512 стерео-кадров, interleaved [L, R]
+mixer.render(&mut buf, 512);
+// mixer.set_paused(true) — тишина без сдвига позиций; mixer.stop_voice(music_id, 0.3);
+```
+
+`render` детерминирован и работает без звуковой карты (тесты, серверный рендер, офлайн-микс):
+буфер `[L, R]` в `-1..1` отдаётся любому бэкенду вывода. В NEPTUNE `kengai_audio` подключён как
+зависимость и проверяется самопроверкой `--audiotest` (декодирование 16 радио-WAV, шины/мьют,
+кроссфейд, дакинг, позиционный звук, roundtrip PCM16, детерминизм). Ограничения: нет OGG/MP3
+(нужен внешний декодер), нет стриминга длинных треков и вывода на устройство (это делает хост).

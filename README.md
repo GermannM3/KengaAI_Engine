@@ -16,7 +16,7 @@
 
 ```bash
 cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu \
-            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p kengai_sprite -p renderer_2d
+            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p kengai_sprite -p kengai_audio -p renderer_2d
 cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p kengai_sprite -p renderer_2d
 cargo run --release -p hello_kenga --offline -- hello_kenga.ppm   # первый 3D-кадр: сцена → PPM (GPU/CPU)
 cargo run --release -p hello_2d --offline -- hello_2d.ppm         # первый 2D-кадр: тайлмап + параллакс + спрайты → PPM
@@ -44,6 +44,7 @@ renderer_gpu   = { path = "../KengaAI_Engine/crates/renderer_gpu" }
 renderer_soft  = { path = "../KengaAI_Engine/crates/renderer_soft" }
 asset_gltf     = { path = "../KengaAI_Engine/crates/asset_gltf" }
 kengai_physics = { path = "../KengaAI_Engine/crates/kengai_physics" }
+kengai_audio   = { path = "../KengaAI_Engine/crates/audio" }
 
 wgpu = "29"
 pollster = "0.3"
@@ -68,6 +69,7 @@ bytemuck = { version = "1", features = ["derive"] }
 | `crates/decals` (`kengai_decals`) | 0.1.0 | Декали на поверхностях: `Decal { pos, normal, size, color }`, `DecalStore` — кольцевой буфер с перезаписью старейших, `tangent_basis` (ортонормированный базис, как в `fx.wgsl`), `Decal::corners` (4 угла квада). 3 unit-теста. |
 | `crates/water` (`kengai_water`) | 0.1.0 | Анимированная водная поверхность без зависимостей кроме `engine_core`: `WaterSurface { center, size, subdiv_x, subdiv_z, amplitude, wavelength, speed }` — сумма 4 направленных синусоид (дисперсия `sqrt(g·k)`) с затуханием к бортам (`height_at`), нормали конечными разностями (`normal_at`), `mesh(t) -> engine_core::Mesh` (позиции, нормали, UV, треугольники против часовой сверху) — пересобирается по времени и загружается через `GpuRenderer::update_mesh`. В `renderer_gpu` материал 16 — вода (слой текстуры 11, глянец, френель, блики, анимация по времени в `cam_pos.w`). 5 unit-тестов. |
 | `crates/sprite` (`kengai_sprite`) | 0.1.0 | Покадровая 2D-спрайт-анимация без зависимостей: `SpriteSheet` (сетка кадров → пиксельный rect и UV `[u0,v0,u1,v1]`), `Clip` (кадры листа, fps, `LoopMode::{Once, Loop, PingPong}`, события кадра `with_event(slot, id)`), `ClipPlayer` (детерминированное время, скорость, все пересечённые слоты и события даже при большом `dt`, удержание последнего кадра и `finished()` для Once), `SpriteStateMachine` (состояния → клипы, переходы по порядку: `Bool`/`NotBool`, одноразовые `Trigger`, `OnFinish`, `Always`, цепочки переходов за один `update`, расход неиспользованных триггеров, `force_state`, `reset`, `last_transition`, `validate`). 10 unit-тестов. |
+| `crates/audio` (`kengai_audio`) | 0.1.0 | Аудио без зависимостей (чистый Rust, офлайн-рендер в буфер): `AudioClip` — декодер WAV из памяти/файла (RIFF/WAVE PCM 8/16/24/32-бит, IEEE float 32/64-бит, `WAVE_FORMAT_EXTENSIBLE`, пропуск лишних чанков, моно дублируется в стерео) и кодировщик `to_wav_pcm16`, синтез `sine`/`noise`; `AudioMixer` — до 64 голосов (старейший вытесняется), независимые частоты (линейный ресемплинг), скорость, цикл, equal-power pan, фейды in/out, `start_at`; шины `Bus::{Master, Music, Sfx, Voice}` с громкостью/мьютом; `crossfade_music`, пауза без сдвига позиции, sidechain-дакинг (`SidechainConfig`: source/target/amount/attack/release/hold, `duck_level`); `PlayParams` (`sfx`/`music`/`voice`/`with_looping`/`with_speed`/`with_start`), `VoiceId`, `play`/`play_sfx`/`play_music`/`play_voice`/`stop_voice`/`stop_bus`/`clear`, детерминированный `render(&mut [f32], frames)` (межкадровый буфер `[L, R]`, clamp −1..1); позиционные хелперы `distance_gain`, `pan_from_dir`, `spatial_params`; `db_to_linear`. Вывод на звуковое устройство — задача хоста (буфер отдаётся в winmm/WASAPI/ALSA или в `audio_rodio`). 14 unit-тестов. |
 | `crates/physics2d` (`kengai_physics2d`) | 0.1.0 | Детерминированная 2D-физика платформера (X вправо, Y вверх, без зависимостей): `Vec2`, `Aabb`, `sweep_aabb` (Minkowski + slab-тест, не проваливается сквозь тонкие стены), `World2D` с коллайдерами `Solid` / `OneWay` (проход снизу, посадка сверху, drop-through) / `Trigger` (события входа/выхода в `World2D::events`), движущиеся платформы с переносом райдера (`velocity`), контроллер `Body2D` + `ControllerState` + `Controller2D` + `MoveInput`: разгон/трение по земле и в воздухе, гравитация, прыжок переменной высоты, coyote time, jump buffer, потолок/стены, детерминизм (бит-в-бит); контакт «гранью» (скольжение по полу/краю плитки) не считается ударом, sweep-запросы X/Y фильтруются по оси нормали (покой на платформе с пылью-проникновением не блокирует ходьбу). 14 unit-тестов. |
 | `crates/kengai_physics` | 0.1.0 | **KengaAI Physics** — собственная детерминированная физика твёрдых тел без внешних зависимостей: `Sphere` / `Box` (OBB) / `Capsule` / `Plane`, SAT + мультиконтакт, последовательные импульсы (8 итераций), трение, демпфирование, сон, шаровые сочленения с порогом разрыва (ragdoll, отрыв конечностей), события контактов и разрывов, кинематические тела. 10 unit-тестов. |
 
@@ -76,7 +78,7 @@ bytemuck = { version = "1", features = ["derive"] }
 | Крейт | Состояние |
 |---|---|
 | `crates/engine_ecs`, `crates/script_rhai`, `crates/input` | Компилируются (`cargo check`). |
-| `crates/audio_rodio`, `crates/physics_rapier`, `crates/renderer_wgpu` | Устаревшие версии (написаны под старые API `rodio`/`rapier3d`/`wgpu 0.20`); требуют миграции на актуальные зависимости workspace. В NEPTUNE не используются (вместо них — `kengai_physics` и `renderer_gpu`). |
+| `crates/audio_rodio`, `crates/physics_rapier`, `crates/renderer_wgpu` | Устаревшие версии (написаны под старые API `rodio`/`rapier3d`/`wgpu 0.20`); требуют миграции на актуальные зависимости workspace. В NEPTUNE не используются (вместо них — `kengai_audio` — новый крейт без зависимостей, `kengai_physics` и `renderer_gpu`). |
 | `demos/hello_kenga`, `demos/hello_2d`, `demos/engine_soft_demo`, `demos/kengaquest`, `demos/ecs_bench`, `demos/render_offscreen` | Компилируются (`cargo check`); `hello_kenga` — минимальный 3D-пример для нового проекта, `hello_2d` — минимальный 2D-пример (тайлмап, параллакс, атлас, спрайты `renderer_2d`, проверен запуском), `render_offscreen` — CPU-рендер сцены в PNG. |
 
 ## Пример: физика (`kengai_physics`)
@@ -131,6 +133,7 @@ render_scene_argb_over(&scene, &assets, w, h, /*ssaa*/ 2, &background, &mut out,
 
 ## Что изменилось (интеграция NEPTUNE: BELOW ZERO)
 
+- Аудио (фаза 38): новый крейт `kengai_audio` (14 тестов, без зависимостей) — WAV-декодер (PCM 8/16/24/32, float 32/64, EXTENSIBLE) и кодировщик PCM16, микшер до 64 голосов с независимыми частотами/скоростью/циклом/equal-power pan/фейдами, четыре шины (Master/Music/Sfx/Voice) с громкостью и мьютом, кроссфейд музыки, пауза без сдвига позиции, sidechain-дакинг (Voice → Music), позиционные хелперы (`distance_gain`/`pan_from_dir`/`spatial_params`), детерминированный `render` в стерео-буфер; вывод на устройство остаётся хосту. В NEPTUNE: зависимость `kengai_audio`, самопроверка `--audiotest` (декодирование всех 16 `assets/radio/radio_XX.wav`, шины/мьют, кроссфейд, дакинг, позиционный звук, детерминизм, roundtrip PCM16); в регресс-скриптах `audiotest` добавлен (консоль 21 тест, silent 20, soak 25 прогонов).
 - `engine_core`: добавлены поля скиннинга — `Node.skin`, `Scene::skin_roots`, `Scene::skin_palettes`, `Mesh::joints`, `Mesh::weights`, конструктор `Scene::from_nodes`, учёт скиннинга в оценке размера меша. **Совместимость:** если вы создаёте `Node { .. }` / `Mesh { .. }` структуральными литералами, добавьте `skin: None` и `joints: Vec::new(), weights: Vec::new()` (пример — `demos/kengaquest`).
 - `renderer_soft 0.2.0`: LUT-преобразования sRGB, `RenderConfig` (туман/дальность отсечения), рендер поверх фона (`render_scene_argb_over`), ускорение; старые функции сохранены как обёртки.
 - `asset_gltf`: загрузка скелетов и весов вершин (`LoadedJoint`, `LoadedSkin`, `GltfPart`).

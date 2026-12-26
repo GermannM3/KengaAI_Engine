@@ -1,6 +1,52 @@
+## Не выпущено (фаза 38 — kengai_audio и `--audiotest` в NEPTUNE)
+
+- `crates/audio` (`kengai_audio`, новый крейт, 14 unit-тестов, без единой зависимости): аудио
+  офлайн-рендером в стерео-буфер `f32` (вывод на устройство — на стороне хоста).
+  - `AudioClip { name, sample_rate, frames, samples }`: `from_wav_bytes`/`from_wav_file` —
+    RIFF/WAVE PCM 8/16/24/32-бит, IEEE float 32/64-бит, `WAVE_FORMAT_EXTENSIBLE` (сабформат
+    PCM), пропуск неизвестных чанков с выравниванием по слову, ошибки на обрезанных/неполных
+    файлах; моно дублируется в оба канала; `to_wav_pcm16`, `from_stereo`, `sine`, `noise`
+    (xorshift), `duration`.
+  - `AudioMixer::new(sample_rate)`: до `MAX_VOICES = 64` голосов (старейший вытесняется),
+    `PlayParams { bus, volume, pan, speed, looping, fade_in, start_at }` (`sfx`/`music`/`voice`,
+    `with_looping`/`with_speed`/`with_start`), независимые частоты клипов (линейный ресемплинг),
+    equal-power pan, фейды in/out, `stop_voice(id, fade_out)`, `stop_bus`, `clear`, `play`/
+    `play_sfx`/`play_music`/`play_voice`; `VoiceId`, `active_voices`/`active_bus_voices`.
+  - Шины `Bus::{Master, Music, Sfx, Voice}` (`set_bus_volume`/`set_bus_muted`); `crossfade_music`
+    (старая музыка гаснет, новая входит за то же время; `None` — только погасить); пауза
+    (`set_paused` — тишина, позиции не двигаются, после снятия рендер продолжается бит-в-бит);
+    sidechain-дакинг `SidechainConfig { source, target, amount, attack, release, hold }`
+    (`set_sidechain`, `duck_level`): пока на шине-источнике есть голос, целевая шина умножается
+    на `1 - amount` с линейной атакой, удержанием и релизом.
+  - Позиционные хелперы: `distance_gain(distance, ref_distance, max_distance, rolloff)`,
+    `pan_from_dir(source_rel, listener_right)`, `spatial_params(source, listener, listener_right,
+    ref, max, rolloff, bus) -> PlayParams`, `db_to_linear`.
+  - `render(&mut [f32], frames)` — детерминированный микс `frames` стерео-кадров `[L, R]` в
+    начало буфера, clamp −1..1; пауза даёт тишину.
+  - Тесты (14): roundtrip PCM16; декодирование PCM8/24 и float32/64; EXTENSIBLE + лишние чанки;
+    отказ на битых файлах; сумма голосов и шинная громкость; equal-power pan; завершение
+    one-shot, цикл и ресемплинг; fade-in/stop fade/stop_bus; кроссфейд музыки; мьют и лимит
+    голосов; sidechain-дакинг (атака/удержание/релиз, SFX не дакается); пауза; позиционное
+    затухание и pan; детерминизм рендера и синтеза.
+- CI: `cargo check`/`cargo test` включают `-p kengai_audio` (Ubuntu и Windows).
+- Документация: README (крейт `audio`, интеграция фазы 38, счётчики 92 теста), `docs/README.md`,
+  `docs/ARCHITECTURE.md` (раздел «Аудио», карта крейтов, ограничения), `docs/COOKBOOK.md`
+  (рецепт 14 «Аудио: WAV, микшер, шины, кроссфейд и дакинг»), `docs/ROADMAP.md` (аудио-крейт —
+  сделано; остаток: OGG/MP3, вывод на устройство, стриминг), `GETTING_STARTED`/`CONTRIBUTING`
+  (13 крейтов, 92 теста), `docs/CHANGELOG.md`.
+- NEPTUNE: зависимость `kengai_audio` (`game/crates/audio` — копия крейта), самопроверка
+  `--audiotest`: декодирование всех 16 `assets/radio/radio_XX.wav`, roundtrip PCM16, шины и мьют,
+  кроссфейд, sidechain-дакинг, позиционный звук, детерминированный рендер; `audiotest` добавлен
+  в регресс-скрипты (консоль 21 тест, silent 20, soak 25 прогонов).
+- Исследование `afterlight-engineering/open-maker`: текстовый AI-CAD для 3D-печати (parametric
+  CAD на Python/TypeScript, браузерный UI, экспорт STL/3MF/STEP, AGPL-3.0). Для игровых ассетов
+  NEPTUNE не подходит: нет glTF/GLB, UV/текстур, ригов и low-poly-пайплайна, а AGPL-3.0 делает
+  встраивание в закрытую игру юридически рискованным. Решение: не внедрять, оставить
+  процедурный конвейер `tools/gen_models.py` + `meshgen.rs`; подробности — в отчёте фазы.
+
 # Changelog движка KengaAI Engine
 
-## Не выпущено (фаза 37 — kengai_sprite и демо hello_platformer)
+## 15a91ef — фаза 37: kengai_sprite и демо hello_platformer
 
 - `crates/sprite` (`kengai_sprite`, новый крейт, 10 unit-тестов, без зависимостей):
   - `SpriteSheet { frame_w, frame_h, cols, rows }` (`new`, `from_image_size`, `frame_count`,

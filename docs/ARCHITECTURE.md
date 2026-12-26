@@ -14,6 +14,7 @@ engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationCli
    ├────────── kengai_water    — анимированная водная поверхность: волны, нормали, Mesh(t)
    ├────────── kengai_physics2d — 2D-физика платформера: swept AABB, one-way, движущиеся платформы, триггеры
    ├────────── kengai_sprite    — покадровая 2D-спрайт-анимация: листы, клипы, события, state machine
+   ├────────── kengai_audio     — аудио: WAV PCM/float, микшер (64 голоса), шины, кроссфейд, дакинг
    ├────────── kengai_particles / kengai_decals — CPU-частицы (атлас-ячейки) и декали
    └────────── scene_editor    — FlyCamera, пикинг, Move/Rotate/Scale, undo/redo, JSON сцен
 ```
@@ -146,6 +147,32 @@ Always}` (хелперы `flag`/`not_flag`/`trigger`/`on_finish`/`always`). `set
 `states.len() + 1` шагов); неиспользованные триггеры очищаются в конце шага. `last_transition` —
 последний переход, `frame()`/`uv()` — текущий кадр.
 
+## Аудио (`kengai_audio`)
+
+Крейт без зависимостей (чистый Rust, офлайн-рендер в стерео-буфер `f32`): `AudioClip { name,
+sample_rate, frames, samples }` — `from_wav_bytes`/`from_wav_file` (RIFF/WAVE: PCM 8/16/24/32,
+IEEE float 32/64, `WAVE_FORMAT_EXTENSIBLE`; лишние чанки пропускаются с выравниванием по слову;
+моно дублируется в оба канала, у многоканальных берутся первые два), `to_wav_pcm16`,
+`from_stereo`, `sine`, `noise`, `duration`. `AudioMixer::new(sample_rate)`: голоса `VoiceId`
+запускаются через `play(clip: Arc<AudioClip>, PlayParams { bus, volume, pan, speed, looping,
+fade_in, start_at })` (хелперы `sfx`/`music`/`voice`, `with_looping`/`with_speed`/`with_start`);
+при переполнении `MAX_VOICES = 64` вытесняется самый старый голос. Шины `Bus::{Master, Music,
+Sfx, Voice}` — `set_bus_volume`/`set_bus_muted`; `stop_voice(id, fade_out)` (0 — мгновенно),
+`stop_bus`, `clear`, `crossfade_music(Option<Arc<AudioClip>>, volume, duration)` (старая музыка
+гаснет, новая входит с тем же временем), `set_paused` (вывод — тишина, позиции не двигаются),
+`active_voices`/`active_bus_voices`. `SidechainConfig { source, target, amount, attack, release,
+hold }`: пока на шине-источнике (например `Voice`) есть активный голос, громкость целевой шины
+(например `Music`) умножается на `1 - amount` с линейной атакой/релизом и удержанием `hold`
+после замолкания; `duck_level()` — текущий множитель. `render(&mut [f32], frames)` пишет
+`frames * 2` отсчётов `[L, R]` в начало буфера: линейный ресемплинг (частота клипа → частота
+микшера), интерполяция, equal-power pan (`cos/sin`), фейды, шинные и мастер-громкости, clamp
+−1..1; результат детерминирован (побитово одинаков при одинаковой последовательности вызовов).
+Позиционные хелперы: `distance_gain(distance, ref, max, rolloff)` (1.0 в пределах `ref`, спад
+`ref / (ref + rolloff * (d - ref))` с линейным затуханием до нуля на `max`), `pan_from_dir`
+(проекция направления на правый вектор слушателя), `spatial_params(source, listener,
+listener_right, ref, max, rolloff, bus) -> PlayParams`, `db_to_linear`. Вывод на звуковое
+устройство — на стороне хоста (winmm/WASAPI/ALSA или `audio_rodio`).
+
 ## Частицы (`kengai_particles`)
 
 `Particle { pos, vel, age, life, size0, size1, color0, color1, gravity, drag, cell }`;
@@ -235,8 +262,9 @@ JSON без паник; повторяющиеся id в группах проп
 нет drag&drop префабов мышью и редактирования свойств материалов/света в редакторе, проекции
 декалей на сложную геометрию; 2D-задел: есть `renderer_2d`, `kengai_physics2d` (только AABB-боксы, без SAT/наклонных форм и
 слоёв-масок), `kengai_sprite` (покадровая анимация и state machine, без скелетной 2D-анимации/меша
-деформаций) и демо `hello_platformer`, но нет аудио-крейта, runtime окна/ввода, UI-тулкита со
-шрифтами и 2D-редактора; консолей и мобильных платформ нет;
+деформаций) и демо `hello_platformer`; есть `kengai_audio` (WAV PCM/float, микшер, шины,
+кроссфейд, дакинг; без OGG/MP3-декодера, стриминга и вывода на устройство — буфер отдаёт хост),
+но нет runtime окна/ввода, UI-тулкита со шрифтами и 2D-редактора; консолей и мобильных платформ нет;
 точечные источники без теней; SSAO depth-only.
 
 ## 14. 2D-платформер: физика и контроллер (`kengai_physics2d`)

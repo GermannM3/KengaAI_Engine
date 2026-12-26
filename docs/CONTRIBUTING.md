@@ -5,21 +5,21 @@
 ```bash
 # быстрый чек основных крейтов
 cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu \
-            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_water -p kengai_physics2d -p kengai_sprite
+            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_water -p kengai_physics2d -p kengai_sprite -p kengai_audio
 # unit-тесты (без GPU)
-cargo test -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p kengai_sprite -p renderer_2d
+cargo test -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p kengai_sprite -p kengai_audio -p renderer_2d
 # минимальный пример (offscreen-рендер, нужен Vulkan/DX12 или сработает CPU-фолбэк)
 cargo run --release -p hello_kenga --offline -- hello_kenga.ppm
 ```
 
 Тесты должны быть зелёными до отправки PR: `asset_gltf` 4, `kengai_physics` 10, `kengai_physics2d` 14,
-`kengai_sprite` 10, `renderer_gpu` 4, `scene_editor` 9, `animation` 6, `kengai_cloth` 3, `kengai_particles` 5,
-`kengai_decals` 3, `kengai_water` 5, `renderer_2d` 5.
+`kengai_sprite` 10, `kengai_audio` 14, `renderer_gpu` 4, `scene_editor` 9, `animation` 6, `kengai_cloth` 3,
+`kengai_particles` 5, `kengai_decals` 3, `kengai_water` 5, `renderer_2d` 5 (всего 92).
 
 ## Правила
 
 - **Основные крейты** (`engine_core`, `renderer_gpu`, `renderer_soft`, `asset_gltf`,
-  `kengai_physics`, `scene_editor`, `animation`, `kengai_cloth`) держим без лишних зависимостей:
+  `kengai_physics`, `scene_editor`, `animation`, `kengai_cloth`, `kengai_audio`) держим без лишних зависимостей:
   чистая логика тестируется unit-тестами, ОС-специфика — за `cfg(windows)`/`platform`-слоем.
 - **Новое поведение — с тестом.** При исправлении бага сначала тест, воспроизводящий баг
   (пример: `fade_to` с `duration > 0` в `animation`, жёсткие диагонали в `kengai_cloth`,
