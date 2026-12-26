@@ -1,4 +1,45 @@
-## Не выпущено (фаза 38 — kengai_audio и `--audiotest` в NEPTUNE)
+## Не выпущено (фаза 39 — вывод звука waveOut, радио NEPTUNE на микшере)
+
+- `crates/audio` (`kengai_audio` 0.2.0, +3 unit-теста → 17/17, без новых зависимостей): модуль
+  `output` — вывод на звуковое устройство.
+  - `backend_name()` (`"waveOut"` на Windows, `"null"` иначе), `device_count()` →
+    `waveOutGetNumDevs` (0 на других ОС), `pcm16_from_f32(&[f32], &mut [i16]) -> usize`
+    (clamp −1..1, NaN → 0, округление).
+  - `open_output(Arc<Mutex<AudioMixer>>, sample_rate) -> Result<AudioOutput, String>` — проверяет
+    частоту (совпадает с `mixer.sample_rate`), наличие устройств, запускает поток
+    `kengai-audio-out`: Windows `winmm` waveOut, 16-бит стерео PCM, `WAVE_MAPPER`, `CALLBACK_NULL`;
+    до `BUFFER_COUNT = 3` буферов по `BUFFER_FRAMES = 1024` стерео-кадра в очереди, освободившиеся
+    (`WHDR_DONE`) добираются опросом раз в 3 мс; блок рендерится из микшера без удержания мьютекса
+    во время FFI; при остановке `waveOutReset` + `waveOutUnprepareHeader` (до 50 попыток при
+    `WAVERR_STILLPLAYING`) + `waveOutClose`. Ошибки открытия (`waveOutOpen`, нет устройств, занято)
+    возвращаются из `open_output` сразу; потеря устройства — в `last_error()`.
+  - `AudioOutput`: `is_running()`, `sample_rate()`, `frames_written()`, `buffers_written()`,
+    `last_error()`, `stop()` (и `Drop`), `Debug`. На других ОС — заглушка: `backend_name() == "null"`,
+    `device_count() == 0`, `open_output` возвращает ошибку, код собирается и тестируется.
+  - Тесты: `pcm16_conversion_scales_and_clamps`, `open_output_validates_arguments` (нулевая частота
+    и несовпадение частот отклоняются; при наличии устройства поток отдаёт буферы и чисто
+    останавливается, без устройства — понятная ошибка), `backend_probe_is_consistent`; + doc-тест
+    модуля (компилируется всегда, `no_run`). Все 13 логических крейтов — 95/95.
+- Документация движка: README (крейт `kengai_audio` 0.2.0, вывод waveOut, интеграция фазы 39),
+  `docs/ARCHITECTURE.md` (архитектура `output` в разделе «Аудио», карта крейтов, ограничения),
+  `docs/COOKBOOK.md` (рецепт 14: `open_output`/`AudioOutput`/`stop`, ограничения), `docs/ROADMAP.md`
+  (аудио: вывод waveOut в Windows — сделано; остаток: не-Windows бэкенды, OGG/MP3, стриминг,
+  слоистая музыка, эффекты), `GETTING_STARTED`/`CONTRIBUTING` (17 тестов, 95 всего),
+  `docs/CHANGELOG.md`.
+- NEPTUNE (описано в игре; итоги фазы — в отчёте NEPTUNE): радио переведено с winmm `PlaySoundW`
+  и временных WAV в `%TEMP%` на `kengai_audio` + `open_output` (микшер 44.1 кГц, музыка 0.55,
+  шина `Voice` с sidechain 0.6, attack 0.08, hold 0.10, release 0.45): 16 встроенных лупов
+  декодируются из памяти, смена станции — `crossfade_music` 0.35 с, выключение — фейд-аут 0.35 с,
+  реплика NPC/озвучка TTS вызывают `Radio::duck_for(длительность + 0.15 с)` (тихий триггер на шине
+  `Voice`), и радио играет приглушённо (40 %), не останавливаясь и не теряя позицию; сам MP3-голос
+  NPC по-прежнему идёт через winmm `PlaySoundW` (свой поток, играет поверх приглушённого радио).
+  `--audiotest` расширен до 156 проверок: реальный waveOut-поток (устройства, ≥ 8 буферов,
+  `last_error == None`, чистый `stop`, микшер пригоден после остановки), `pcm16_from_f32`, сценарий
+  `Radio` (выбор станции → кадры в устройстве, переключение, `duck_for` → музыка дакается < 0.55
+  при включённом радио, выкл/вкл, восстановление дакинга > 0.95, shutdown закрывает поток и
+  повторное открытие работает).
+
+## aace567 — фаза 38: kengai_audio и `--audiotest` в NEPTUNE
 
 - `crates/audio` (`kengai_audio`, новый крейт, 14 unit-тестов, без единой зависимости): аудио
   офлайн-рендером в стерео-буфер `f32` (вывод на устройство — на стороне хоста).

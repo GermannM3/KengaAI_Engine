@@ -13,8 +13,8 @@ cargo run --release -p hello_kenga --offline -- hello_kenga.ppm
 ```
 
 Тесты должны быть зелёными до отправки PR: `asset_gltf` 4, `kengai_physics` 10, `kengai_physics2d` 14,
-`kengai_sprite` 10, `kengai_audio` 14, `renderer_gpu` 4, `scene_editor` 9, `animation` 6, `kengai_cloth` 3,
-`kengai_particles` 5, `kengai_decals` 3, `kengai_water` 5, `renderer_2d` 5 (всего 92).
+`kengai_sprite` 10, `kengai_audio` 17, `renderer_gpu` 4, `scene_editor` 9, `animation` 6, `kengai_cloth` 3,
+`kengai_particles` 5, `kengai_decals` 3, `kengai_water` 5, `renderer_2d` 5 (всего 95).
 
 ## Правила
 

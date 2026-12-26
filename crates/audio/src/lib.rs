@@ -18,6 +18,17 @@
 //!   deterministic per-frame `render`.
 //! - [`spatial_params`]/[`distance_gain`]/[`pan_from_dir`] — simple 3D
 //!   distance attenuation and stereo panning helpers for positional sounds.
+//! - [`output`] (`open_output`, [`AudioOutput`], [`device_count`],
+//!   [`backend_name`], [`pcm16_from_f32`]) — streams a shared [`AudioMixer`]
+//!   to the default sound device: `winmm` waveOut on Windows (16-bit stereo
+//!   PCM, [`BUFFER_COUNT`] buffers of [`BUFFER_FRAMES`] frames), a stub on
+//!   other platforms.
+
+pub mod output;
+
+pub use output::{
+    backend_name, device_count, open_output, pcm16_from_f32, AudioOutput, BUFFER_COUNT, BUFFER_FRAMES,
+};
 
 use std::sync::Arc;
 

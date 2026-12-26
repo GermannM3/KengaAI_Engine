@@ -14,7 +14,7 @@ engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationCli
    ├────────── kengai_water    — анимированная водная поверхность: волны, нормали, Mesh(t)
    ├────────── kengai_physics2d — 2D-физика платформера: swept AABB, one-way, движущиеся платформы, триггеры
    ├────────── kengai_sprite    — покадровая 2D-спрайт-анимация: листы, клипы, события, state machine
-   ├────────── kengai_audio     — аудио: WAV PCM/float, микшер (64 голоса), шины, кроссфейд, дакинг
+   ├────────── kengai_audio     — аудио: WAV PCM/float, микшер (64 голоса), шины, кроссфейд, дакинг, вывод waveOut
    ├────────── kengai_particles / kengai_decals — CPU-частицы (атлас-ячейки) и декали
    └────────── scene_editor    — FlyCamera, пикинг, Move/Rotate/Scale, undo/redo, JSON сцен
 ```
@@ -170,8 +170,24 @@ hold }`: пока на шине-источнике (например `Voice`) е
 Позиционные хелперы: `distance_gain(distance, ref, max, rolloff)` (1.0 в пределах `ref`, спад
 `ref / (ref + rolloff * (d - ref))` с линейным затуханием до нуля на `max`), `pan_from_dir`
 (проекция направления на правый вектор слушателя), `spatial_params(source, listener,
-listener_right, ref, max, rolloff, bus) -> PlayParams`, `db_to_linear`. Вывод на звуковое
-устройство — на стороне хоста (winmm/WASAPI/ALSA или `audio_rodio`).
+listener_right, ref, max, rolloff, bus) -> PlayParams`, `db_to_linear`.
+
+Вывод на устройство (`kengai_audio::output`): `open_output(mixer: Arc<Mutex<AudioMixer>>, sample_rate)`
+проверяет частоту (должна совпадать с `mixer.sample_rate`), наличие устройств (`device_count()`) и
+запускает поток `kengai-audio-out`, который держит до `BUFFER_COUNT = 3` буферов по
+`BUFFER_FRAMES = 1024` стерео-кадра в очереди устройства и добирает освободившиеся
+(`WHDR_DONE`), рендеря очередной блок из микшера и конвертируя `f32 -> i16` (`pcm16_from_f32`,
+clamp −1..1, NaN → 0). Windows-бэкенд — `winmm` waveOut: 16-бит стерео PCM, `WAVE_MAPPER`,
+`CALLBACK_NULL` и опрос флагов без колбэков (опрос раз в 3 мс, запас очереди ~70 мс при 44.1 кГц),
+`waveOutReset` + `waveOutUnprepareHeader` + `waveOutClose` при остановке. `AudioOutput` отдаёт
+`is_running()`, `sample_rate()`, `frames_written()`, `buffers_written()`, `last_error()`,
+`stop()` (и делает это в `Drop`). На других ОС модуль компилируется-заглушкой: `backend_name()` =
+`"null"`, `device_count()` = 0, `open_output` возвращает ошибку. Микшер остаётся доступным
+владельцу через `Arc<Mutex<AudioMixer>>`, пока играет поток: смена трека, шины, пауза и
+sidechain-дакинг применяются на лету. В NEPTUNE так играет радио (`radio.rs`): клипы
+декодируются из встроенных WAV в памяти, станции сменяются кроссфейдом, а реплика NPC
+запускает тихий голос-триггер на шине `Voice` на длительность реплики — музыка падает до 40 %
+и возвращается после неё.
 
 ## Частицы (`kengai_particles`)
 
@@ -263,8 +279,9 @@ JSON без паник; повторяющиеся id в группах проп
 декалей на сложную геометрию; 2D-задел: есть `renderer_2d`, `kengai_physics2d` (только AABB-боксы, без SAT/наклонных форм и
 слоёв-масок), `kengai_sprite` (покадровая анимация и state machine, без скелетной 2D-анимации/меша
 деформаций) и демо `hello_platformer`; есть `kengai_audio` (WAV PCM/float, микшер, шины,
-кроссфейд, дакинг; без OGG/MP3-декодера, стриминга и вывода на устройство — буфер отдаёт хост),
-но нет runtime окна/ввода, UI-тулкита со шрифтами и 2D-редактора; консолей и мобильных платформ нет;
+кроссфейд, дакинг; вывод на устройство — winmm waveOut на Windows, на других ОС заглушка; без
+OGG/MP3-декодера, стриминга, слоистой музыки и эффектов), но нет runtime окна/ввода, UI-тулкита
+со шрифтами и 2D-редактора; консолей и мобильных платформ нет;
 точечные источники без теней; SSAO depth-only.
 
 ## 14. 2D-платформер: физика и контроллер (`kengai_physics2d`)

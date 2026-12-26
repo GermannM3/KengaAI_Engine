@@ -18,9 +18,9 @@ cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p a
 ```
 
 Ожидаемые результаты тестов: `asset_gltf` 4/4, `kengai_physics` 10/10, `kengai_physics2d` 14/14,
-`kengai_sprite` 10/10, `kengai_audio` 14/14, `renderer_gpu` 4/4, `scene_editor` 9/9, `animation` 6/6,
+`kengai_sprite` 10/10, `kengai_audio` 17/17, `renderer_gpu` 4/4, `scene_editor` 9/9, `animation` 6/6,
 `kengai_cloth` 3/3, `kengai_particles` 5/5, `kengai_decals` 3/3, `kengai_water` 5/5, `renderer_2d` 5/5
-(всего 92 теста в 13 логических крейтах).
+(всего 95 тестов в 13 логических крейтах).
 
 ## Первый кадр: `hello_kenga`
 
@@ -96,7 +96,8 @@ kengai_audio = { path = "../KengaAI_Engine/crates/audio" }
   контроллер с coyote time/jump buffer);
 - `kengai_sprite` — покадровая спрайт-анимация и state machine (листы, клипы, события кадров);
 - `kengai_audio` — аудио: WAV PCM/float, микшер до 64 голосов, шины Master/Music/Sfx/Voice,
-  кроссфейд, пауза, sidechain-дакинг, позиционные хелперы (вывод на устройство — на стороне хоста);
+  кроссфейд, пауза, sidechain-дакинг, позиционные хелперы; вывод на устройство — Windows waveOut
+  (`open_output`/`AudioOutput`), на других ОС заглушка;
 - `renderer_soft` — CPU-фолбэк;
 - `asset_gltf` — загрузка GLB/GLTF (меши, скелеты, материалы);
 - `kengai_physics` — собственная физика твёрдых тел (ragdoll, сочленения, контакты);
