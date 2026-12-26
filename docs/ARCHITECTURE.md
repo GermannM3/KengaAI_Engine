@@ -14,7 +14,7 @@ engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationCli
    ├────────── kengai_water    — анимированная водная поверхность: волны, нормали, Mesh(t)
    ├────────── kengai_physics2d — 2D-физика платформера: swept AABB, one-way, движущиеся платформы, триггеры
    ├────────── kengai_sprite    — покадровая 2D-спрайт-анимация: листы, клипы, события, state machine
-   ├────────── kengai_audio     — аудио: WAV PCM/float, микшер (64 голоса), шины, кроссфейд, дакинг, вывод waveOut
+   ├────────── kengai_audio     — аудио: WAV PCM/float, микшер (64 голоса), шины, кроссфейд, дакинг, вывод waveOut, SFX-синтез
    ├────────── kengai_particles / kengai_decals — CPU-частицы (атлас-ячейки) и декали
    └────────── scene_editor    — FlyCamera, пикинг, Move/Rotate/Scale, undo/redo, JSON сцен
 ```
@@ -188,6 +188,18 @@ sidechain-дакинг применяются на лету. В NEPTUNE так �
 декодируются из встроенных WAV в памяти, станции сменяются кроссфейдом, а реплика NPC
 запускает тихий голос-триггер на шине `Voice` на длительность реплики — музыка падает до 40 %
 и возвращается после неё.
+
+Синтез SFX (`kengai_audio::synth`, без ассетов): `Wave::{Sine, Square, Triangle, Saw}` с
+`Wave::sample(phase)`; `tone(freq_start, freq_end, seconds, sample_rate, amplitude, decay, wave)` —
+свип частоты (экспоненциальный, пока обе частоты положительны, иначе линейный), амплитуда
+`amplitude * exp(-decay * t)` (`decay >= 0`), линейный фейд ≤ 2.5 мс по краям (первый сэмпл — ноль,
+без щелчков), одинаковые L/R, имя клипа; `noise_burst(seconds, sample_rate, amplitude, decay,
+seed, lowpass)` — два независимых xorshift-генератора (стереоширина), однополюсный ФНЧ с
+коэффициентом `lowpass` (0.001..1), то же затухание и фейд, детерминизм по `seed`. Крайние случаи
+не паникуют: `seconds <= 0`/NaN → пустой клип, NaN-частота/амплитуда/затухание заменяются
+безопасными значениями, длительность ограничена 60 с × 192 кГц. В NEPTUNE `game/src/sfx.rs`
+строит из `tone`/`noise_burst` 7 эффектов (11 слоёв: выстрел, попадание, взрыв, урон, удар,
+награда, UI) и играет их на шине `Sfx` через тот же микшер и waveOut-поток, что и радио.
 
 ## Частицы (`kengai_particles`)
 

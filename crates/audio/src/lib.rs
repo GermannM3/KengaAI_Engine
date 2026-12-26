@@ -23,12 +23,17 @@
 //!   to the default sound device: `winmm` waveOut on Windows (16-bit stereo
 //!   PCM, [`BUFFER_COUNT`] buffers of [`BUFFER_FRAMES`] frames), a stub on
 //!   other platforms.
+//! - [`synth`] ([`tone`], [`noise_burst`], [`Wave`]) — deterministic procedural
+//!   SFX synthesis (swept oscillators and filtered noise bursts with an
+//!   exponential decay envelope); no asset files needed.
 
 pub mod output;
+pub mod synth;
 
 pub use output::{
     backend_name, device_count, open_output, pcm16_from_f32, AudioOutput, BUFFER_COUNT, BUFFER_FRAMES,
 };
+pub use synth::{noise_burst, tone, Wave};
 
 use std::sync::Arc;
 
