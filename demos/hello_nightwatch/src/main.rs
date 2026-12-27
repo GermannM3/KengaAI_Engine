@@ -66,6 +66,10 @@ const T_SLAM: f32 = 8.20;
 const T_ROAR: f32 = 9.05;
 const T_END: f32 = 9.60;
 const SHOT_COUNT: usize = 10;
+// On-screen target heights (px) — sprites are scaled by height so any source resolution fits.
+const HERO_PX: f32 = 205.0;
+const GHOUL_PX: f32 = 132.0;
+const BOSS_PX: f32 = 250.0;
 
 const HERO_HOME: [f32; 2] = [640.0, 452.0];
 const RAIN_DROPS: usize = 140;
@@ -576,7 +580,7 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
             }
         }
         let sz = assets.ghoul_sz[cell];
-        let k = 0.36;
+        let k = GHOUL_PX / sz[1].max(1.0);
         let bob = if g.alive && t < g.arrive { ((t * 7.5 + g.phase).sin()).abs() * 4.0 } else { 0.0 };
         let w = sz[0] * k;
         let h = sz[1] * k;
@@ -622,7 +626,7 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
     let hero_cell = if casting { 1usize } else if t >= T_SLASH_VFX - 0.04 && t <= T_SLASH_VFX + 0.30 { 2 } else if t >= T_HURT && t <= T_HURT + 0.32 { 3 } else { 0 };
     let breathe = if hero_cell != 0 { 1.0 } else { 1.0 + 0.010 * (t * 2.6).sin() };
     let hsz = assets.hero_sz[hero_cell];
-    let hk = 0.50;
+    let hk = HERO_PX / hsz[1].max(1.0);
     let hw = hsz[0] * hk * breathe;
     let hh = hsz[1] * hk * breathe;
     draw.push_texture_ex(assets.hero[hero_cell], wrect(hx - hw * 0.5, hy - hh * 0.96, hw, hh), col(1.0, 1.0, 1.0, 1.0), [0.0, 0.0], 12.0 + hy * 0.001 + 0.0006, 0.0, false);
@@ -815,7 +819,7 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
         let hy = 452.0;
         let breathe = 1.0 + 0.010 * (t * 2.6).sin();
         let sz = assets.hero_sz[0];
-        let k = 0.50;
+        let k = HERO_PX / sz[1].max(1.0);
         fxa(&mut draw, fx_tex, atlas, GLOW, wrect(hx - 80.0, hy - 26.0, 160.0, 50.0), col(0.30, 0.40, 0.62, 0.26), 0.0, 6.0);
         draw.push_texture_ex(assets.hero[0], wrect(hx - sz[0] * k * breathe * 0.5, hy - sz[1] * k * breathe * 0.96, sz[0] * k * breathe, sz[1] * k * breathe), [1.0; 4], [0.0, 0.0], 12.0 + hy * 0.001, 0.0, false);
         // orange loot beam (grows in, flickers)
@@ -861,7 +865,7 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
         let hurt = t >= T_SLAM && t <= T_SLAM + 0.36;
         let hero_cell = if hurt { 3usize } else { 0usize };
         let sz = assets.hero_sz[hero_cell];
-        let hk = 0.52;
+        let hk = HERO_PX / sz[1].max(1.0);
         let ring_w = 240.0 * (1.0 + 0.03 * (t * 6.8).sin());
         let ring_h = ring_w * 0.475;
         fxa(&mut draw, fx_tex, atlas, GLOW, wrect(hx - 110.0, hy - 34.0, 220.0, 76.0), col(0.22, 0.42, 0.90, 0.30 + 0.08 * (t * 6.3).sin()), 0.0, 4.5);
@@ -876,8 +880,8 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
         let lunge = if sd >= -0.10 && sd < 0.30 { (std::f32::consts::PI * (sd + 0.10) / 0.40).sin() } else { 0.0 };
         let roar = if t >= T_ROAR && t < T_ROAR + 0.5 { (std::f32::consts::PI * (t - T_ROAR) / 0.5).sin() } else { 0.0 };
         let breathe = 1.0 + 0.015 * (t * 3.2).sin();
-        let bk = 0.64 * breathe * (1.0 + 0.06 * roar);
         let bsz = assets.boss_sz;
+        let bk = (BOSS_PX / bsz[1].max(1.0)) * breathe * (1.0 + 0.06 * roar);
         let bgy = by + lunge * 28.0;
         fx(&mut draw, fx_tex, atlas, GLOW, wrect(bx - 128.0, bgy - 36.0, 256.0, 58.0), col(0.015, 0.018, 0.03, 0.72), 11.0);
         fxa(&mut draw, fx_tex, atlas, GLOW, wrect(bx - 160.0, bgy - 44.0, 320.0, 84.0), col(1.0, 0.15, 0.07, 0.20 + 0.12 * roar + 0.04 * (t * 6.0).sin()), 0.0, 11.2);
