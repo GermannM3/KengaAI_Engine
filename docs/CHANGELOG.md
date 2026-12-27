@@ -1,3 +1,28 @@
+## Не выпущено (демо `hello_nightwatch` v3.5 — AI-набор анимаций: оборотни, альфа-босс, позы героя cast_v2/slash_v2/hit_v2/guard по манифесту `anim_manifest.json`)
+
+- `demos/hello_nightwatch` v3.5 (крейты движка не менялись; `renderer_2d` 0.3.0, `kengai_audio` 0.5.0):
+  - Спрайты-слоты `ghoul_*` заменены AI-оборотнями из набора `D:\NightWatch\assets\sprites\ai`
+    (`werewolf_idle/walk/lunge/dead`), `boss.png` — `alpha_boss_cut.png`; герой: `hero_cast.png` ←
+    `hero_cast_v2_cut.png` (электрическая рука), `hero_slash.png` ← `hero_slash_v2_cut.png` (синий клинок),
+    `hero_hurt.png` ← `hero_hit_v2_cut.png`, новый `hero_guard.png` ← `hero_guard_cut.png` (два синих
+    клинка, стойка в сцене босса), `hero_idle.png` пересобран из `hero_idle_cut.png` (306×760). Все
+    спрайты обрезаны по альфе и ограничены по высоте (герой 760 px, оборотни/босс 560 px) и
+    масштабируются по целевой высоте на экране (205 / 132 / 250 px).
+  - `assets/anim_manifest.json` (2017 Б) скопирован в демо и вшит (`include_str!` + assert ключей
+    `hero`/`werewolf`/`alpha_boss_cut.png`, лог размера при старте); тайминги и параметры движения
+    повторяют манифест константами: герой — idle bob 0.02 м @ 2.2 Гц, hold удара 0.24 с, удар клинком
+    0.30 с; оборотни — walk 2 кадра [idle, walk] на 5.9 к/с, bob 0.09 м @ 9 Гц, выпад hold 0.40 с с
+    scale pulse 1.14/0.90→1.0, вспышка попадания pulse 1+0.22·flash (спад 0.14 с), смерть — squash до
+    (1.25, 0.22), погружение −0.25 м и поворот 0.5 рад за 0.38 с (поворот квада `push_texture_ex` с rot);
+    босс — pulse 1.14/0.90 на выпаде и 1+0.22·flash при попадании.
+  - Сценарий/звук без изменений: `hits=9/9`, `ghouls_down=5/5`, `casts=2`, `hp=56%`, `mana=34%`,
+    `splashes=161`, `rain_drops=140`, звук 82 события, WAV 1 862 444 Б, пик 0.734. Кадры — в отчёте
+    фазы 53 (`reports\nightwatch\shot_*.png` обновляются).
+  - Честно: `werewolf_dead_cut.png` — лысый оборотень без шерсти (стилистически отличается от
+    остальных), после squash 0.22 он читается как тёмный «блин» с поворотом; позы героя v2 в разных
+    кадрах чуть различаются лицом/пропорциями (img2img strength 0.85–0.88); `hero_run_a/b`, `hero_cast`
+    v1 и `hero_guard` вне сцены босса не используются; окна/интерактива по-прежнему нет.
+
 ## Не выпущено (демо `hello_nightwatch` v3.4 — AI-пластина улицы и AI-герой из локального SDXL; спрайты масштабируются по высоте)
 
 - `demos/hello_nightwatch` v3.4 (крейты движка не менялись; `renderer_2d` 0.3.0, `kengai_audio` 0.5.0):

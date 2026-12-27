@@ -1,0 +1,27 @@
+{
+  "_comment": "Animation manifest for the AI pose sprites. Paths are relative to assets/sprites/ai/. Used by the Godot prototype (scripts/player.gd, scripts/enemy.gd) and recommended for the Kenga 2.5D demo.",
+  "hero": {
+    "height_m": 2.25,
+    "anchor": "bottom-center (Sprite3D offset.y = h*0.5 - h*0.012)",
+    "states": {
+      "idle": {"texture": "hero/hero_idle_cut.png", "loop": true, "motion": "bob 0.02 m @ 2.2 Hz"},
+      "run": {"textures": ["hero/hero_run_a_cut.png", "hero/hero_run_b_cut.png"], "fps": 9.5, "loop": true, "motion": "bob 0.085 m @ 13 Hz, lean = -vx*0.026 (clamp ±0.12 rad)", "flip_h": "facing.x < -0.05"},
+      "cast": {"texture": "hero/hero_cast_v2_cut.png", "hold_s": 0.36},
+      "slash": {"texture": "hero/hero_slash_v2_cut.png", "hold_s": 0.30},
+      "guard_hit": {"texture": "hero/hero_hit_v2_cut.png", "hold_s": "0.24 (hit) / 0.5 (ward cast)"},
+      "dash": {"textures": ["hero/hero_run_a_cut.png"], "motion": "scale x 1.10 / y 0.90 for 0.17 s"}
+    }
+  },
+  "werewolf": {
+    "height_m": 2.65,
+    "states": {
+      "idle": {"texture": "enemies/werewolf_idle_cut.png", "motion": "bob 0.03 m @ 2.2 Hz"},
+      "walk": {"textures": ["enemies/werewolf_idle_cut.png", "enemies/werewolf_walk_cut.png"], "fps": 5.9, "motion": "bob 0.09 m @ 9 Hz", "flip_h": "moving left"},
+      "lunge": {"texture": "enemies/werewolf_lunge_cut.png", "hold_s": 0.40, "motion": "scale pulse 1.14/0.90 -> 1.0"},
+      "hit": {"motion": "scale pulse 1.0 + 0.22*flash, decay 0.14 s"},
+      "death": {"motion": "squash scale -> (1.25, 0.22, 1.0), sink y -0.25, rotate z 0.5 over 0.38 s, then free", "vfx": "VFX.spawn_death_burst"}
+    }
+  },
+  "boss": {"texture": "enemies/alpha_boss_cut.png", "height_m": 3.2, "states": ["idle", "lunge", "roar (planned)"]},
+  "notes": "Frames were generated with tools/gen_ai.py (RealVisXL V5 Lightning, img2img strength 0.85-0.88 from the idle pose) and cut out with rembg. Face/design consistency across frames is approximate; use the textures at game scale."
+}
