@@ -280,6 +280,10 @@ pub struct Quad {
     pub color: [f32; 4],
     pub parallax: [f32; 2],
     pub z: f32,
+    /// Rotation in radians around the centre of `dst` (positive = clockwise on screen, Y down).
+    pub rot: f32,
+    /// Additive blending (`dst + src * src.a`) instead of alpha blending, for glows and lightning.
+    pub additive: bool,
 }
 
 /// Ordered list of quads to draw. Quads are sorted by `(z, texture)` at render
@@ -310,6 +314,23 @@ impl DrawList {
     /// Raw quad with explicit `uv = [u0, v0, u1, v1]`.
     #[allow(clippy::too_many_arguments)]
     pub fn push_raw(&mut self, tex: u32, uv: [f32; 4], dst: Rect, color: [f32; 4], parallax: [f32; 2], z: f32) -> usize {
+        self.push_raw_ex(tex, uv, dst, color, parallax, z, 0.0, false)
+    }
+
+    /// Raw quad with rotation around the centre of `dst` (radians, clockwise on screen)
+    /// and optional additive blending.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_raw_ex(
+        &mut self,
+        tex: u32,
+        uv: [f32; 4],
+        dst: Rect,
+        color: [f32; 4],
+        parallax: [f32; 2],
+        z: f32,
+        rot: f32,
+        additive: bool,
+    ) -> usize {
         self.quads.push(Quad {
             tex,
             uv,
@@ -317,8 +338,22 @@ impl DrawList {
             color,
             parallax,
             z,
+            rot: if rot.is_finite() { rot } else { 0.0 },
+            additive,
         });
         self.quads.len() - 1
+    }
+
+    /// Rotated alpha-blended raw quad (shorthand for `push_raw_ex(.., rot, false)`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_raw_rot(&mut self, tex: u32, uv: [f32; 4], dst: Rect, color: [f32; 4], parallax: [f32; 2], z: f32, rot: f32) -> usize {
+        self.push_raw_ex(tex, uv, dst, color, parallax, z, rot, false)
+    }
+
+    /// Additive raw quad (shorthand for `push_raw_ex(.., 0.0, true)`): result = dst + src * src.a.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_raw_add(&mut self, tex: u32, uv: [f32; 4], dst: Rect, color: [f32; 4], parallax: [f32; 2], z: f32) -> usize {
+        self.push_raw_ex(tex, uv, dst, color, parallax, z, 0.0, true)
     }
 
     /// Draw a pixel region of texture `tex` (size `tex_size` pixels) into `dst`.
@@ -360,6 +395,32 @@ impl DrawList {
         Some(self.push_sprite(tex, atlas.texture_size(), region, dst, color, parallax, z))
     }
 
+    /// Draw an atlas grid cell with rotation and optional additive blending.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_atlas_tile_ex(
+        &mut self,
+        tex: u32,
+        atlas: &Atlas,
+        tile: usize,
+        dst: Rect,
+        color: [f32; 4],
+        parallax: [f32; 2],
+        z: f32,
+        rot: f32,
+        additive: bool,
+    ) -> Option<usize> {
+        let region = atlas.region(tile)?;
+        let tw = atlas.texture_size()[0].max(1.0);
+        let th = atlas.texture_size()[1].max(1.0);
+        let uv = [
+            region.x / tw,
+            region.y / th,
+            (region.x + region.w) / tw,
+            (region.y + region.h) / th,
+        ];
+        Some(self.push_raw_ex(tex, uv, dst, color, parallax, z, rot, additive))
+    }
+
     /// Draw a named atlas region into `dst`.
     #[allow(clippy::too_many_arguments)]
     pub fn push_atlas_region(
@@ -379,6 +440,12 @@ impl DrawList {
     /// Draw the entire texture (uv 0..1) into `dst`.
     pub fn push_texture(&mut self, tex: u32, dst: Rect, color: [f32; 4], parallax: [f32; 2], z: f32) -> usize {
         self.push_raw(tex, [0.0, 0.0, 1.0, 1.0], dst, color, parallax, z)
+    }
+
+    /// Draw the entire texture with rotation (radians, around the centre of `dst`) and optional additive blending.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_texture_ex(&mut self, tex: u32, dst: Rect, color: [f32; 4], parallax: [f32; 2], z: f32, rot: f32, additive: bool) -> usize {
+        self.push_raw_ex(tex, [0.0, 0.0, 1.0, 1.0], dst, color, parallax, z, rot, additive)
     }
 
     /// Draw a tilemap layer with view culling. `origin` is the top-left of the
@@ -456,6 +523,7 @@ struct VertexBatch {
     tex: u32,
     start: u32,
     count: u32,
+    additive: bool,
 }
 
 fn build_vertices(quads: &[Quad], tex_count: usize) -> (Vec<QuadVertex>, Vec<VertexBatch>) {
@@ -463,38 +531,42 @@ fn build_vertices(quads: &[Quad], tex_count: usize) -> (Vec<QuadVertex>, Vec<Ver
     order.sort_by(|&a, &b| {
         let qa = &quads[a];
         let qb = &quads[b];
-        qa.z.total_cmp(&qb.z).then(qa.tex.cmp(&qb.tex))
+        qa.z.total_cmp(&qb.z).then(qa.additive.cmp(&qb.additive)).then(qa.tex.cmp(&qb.tex))
     });
     let mut verts = Vec::with_capacity(order.len() * 6);
     let mut batches: Vec<VertexBatch> = Vec::new();
     for &qi in &order {
         let q = &quads[qi];
-        let x0 = q.dst.x;
-        let y0 = q.dst.y;
-        let x1 = q.dst.x + q.dst.w;
-        let y1 = q.dst.y + q.dst.h;
+        let cx = q.dst.x + q.dst.w * 0.5;
+        let cy = q.dst.y + q.dst.h * 0.5;
+        let hw = q.dst.w * 0.5;
+        let hh = q.dst.h * 0.5;
+        let (sn, cs) = if q.rot != 0.0 { (q.rot.sin(), q.rot.cos()) } else { (0.0, 1.0) };
+        let corner = |lx: f32, ly: f32| -> [f32; 2] { [cx + lx * cs - ly * sn, cy + lx * sn + ly * cs] };
+        let (tl, tr, br, bl) = (corner(-hw, -hh), corner(hw, -hh), corner(hw, hh), corner(-hw, hh));
         let [u0, v0, u1, v1] = q.uv;
-        let v = |x: f32, y: f32, u: f32, vv: f32| QuadVertex {
-            pos: [x, y],
+        let v = |p: [f32; 2], u: f32, vv: f32| QuadVertex {
+            pos: p,
             uv: [u, vv],
             color: q.color,
             parallax: q.parallax,
         };
         let start = verts.len() as u32;
         verts.extend_from_slice(&[
-            v(x0, y0, u0, v0),
-            v(x1, y0, u1, v0),
-            v(x1, y1, u1, v1),
-            v(x0, y0, u0, v0),
-            v(x1, y1, u1, v1),
-            v(x0, y1, u0, v1),
+            v(tl, u0, v0),
+            v(tr, u1, v0),
+            v(br, u1, v1),
+            v(tl, u0, v0),
+            v(br, u1, v1),
+            v(bl, u0, v1),
         ]);
         match batches.last_mut() {
-            Some(b) if b.tex == q.tex => b.count += 6,
+            Some(b) if b.tex == q.tex && b.additive == q.additive => b.count += 6,
             _ => batches.push(VertexBatch {
                 tex: q.tex,
                 start,
                 count: 6,
+                additive: q.additive,
             }),
         }
     }
@@ -575,6 +647,7 @@ pub struct Renderer2D {
     sprite_layout: wgpu::BindGroupLayout,
     blit_layout: wgpu::BindGroupLayout,
     sprite_pipeline: wgpu::RenderPipeline,
+    additive_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
     quad_buf: wgpu::Buffer,
     blit_buf: wgpu::Buffer,
@@ -791,6 +864,43 @@ impl Renderer2D {
             multiview_mask: None,
             cache: None,
         });
+        let additive_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
+        let additive_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("r2d_additive_pipeline"),
+            layout: Some(&sprite_pl),
+            vertex: wgpu::VertexState {
+                module: &quad_sm,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[vertex_layout.clone()],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &quad_sm,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: Some(additive_blend),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive,
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let blit_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("r2d_blit_pipeline"),
             layout: Some(&blit_pl),
@@ -864,6 +974,7 @@ impl Renderer2D {
             sprite_layout,
             blit_layout,
             sprite_pipeline,
+            additive_pipeline,
             blit_pipeline,
             quad_buf,
             blit_buf,
@@ -1098,8 +1209,12 @@ impl Renderer2D {
                 multiview_mask: None,
             });
             if !batches.is_empty() {
-                rp.set_pipeline(&self.sprite_pipeline);
+                let mut cur_additive: Option<bool> = None;
                 for b in &batches {
+                    if cur_additive != Some(b.additive) {
+                        rp.set_pipeline(if b.additive { &self.additive_pipeline } else { &self.sprite_pipeline });
+                        cur_additive = Some(b.additive);
+                    }
                     rp.set_bind_group(0, &self.textures[b.tex as usize].bg, &[]);
                     let first = b.start;
                     let last = b.start + b.count;
@@ -1406,5 +1521,45 @@ mod tests {
         assert_eq!(dl.len(), 3);
         dl.clear();
         assert!(dl.is_empty());
+    }
+
+    #[test]
+    fn rotated_and_additive_quads() {
+        let a = [1.0, 1.0, 1.0, 1.0];
+        // Rotation by +90 deg around the centre of a 10x10 quad at (0,0):
+        // TL(-5,-5)->(5,-5) i.e. (10,0), TR(5,-5)->(5,5) i.e. (10,10), BR->(0,10), BL->(0,0).
+        let mut dl = DrawList::new();
+        dl.push_raw_rot(0, [0.0, 0.0, 1.0, 1.0], Rect::new(0.0, 0.0, 10.0, 10.0), a, [1.0, 1.0], 0.0, std::f32::consts::FRAC_PI_2);
+        let (verts, batches) = build_vertices(&dl.quads, 1);
+        assert_eq!(batches.len(), 1);
+        let close = |p: [f32; 2], q: [f32; 2]| (p[0] - q[0]).abs() < 1e-4 && (p[1] - q[1]).abs() < 1e-4;
+        assert!(close(verts[0].pos, [10.0, 0.0]), "rotated TL: {:?}", verts[0].pos);
+        assert!(close(verts[1].pos, [10.0, 10.0]), "rotated TR: {:?}", verts[1].pos);
+        assert!(close(verts[2].pos, [0.0, 10.0]), "rotated BR: {:?}", verts[2].pos);
+        assert!(close(verts[5].pos, [0.0, 0.0]), "rotated BL: {:?}", verts[5].pos);
+        assert_eq!(verts[0].uv, [0.0, 0.0]);
+        assert_eq!(verts[2].uv, [1.0, 1.0]);
+        // Random rotation keeps the centre and the side lengths (rigid motion).
+        let mut dlr = DrawList::new();
+        dlr.push_raw_rot(0, [0.0; 4], Rect::new(5.0, 7.0, 20.0, 10.0), a, [0.0, 0.0], 1.0, 0.7);
+        let (vr, _) = build_vertices(&dlr.quads, 1);
+        let mid = |p: [f32; 2], q: [f32; 2]| [(p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5];
+        let c0 = mid(vr[0].pos, vr[2].pos);
+        assert!(close(c0, [15.0, 12.0]), "centre preserved: {:?}", c0);
+        let d = |p: [f32; 2], q: [f32; 2]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+        assert!((d(vr[0].pos, vr[1].pos) - 20.0).abs() < 1e-3);
+        assert!((d(vr[1].pos, vr[2].pos) - 10.0).abs() < 1e-3);
+        // Same z and texture, one alpha and one additive quad: two batches, alpha first, flags set.
+        let mut dl2 = DrawList::new();
+        dl2.push_raw(0, [0.0; 4], Rect::new(0.0, 0.0, 4.0, 4.0), a, [0.0, 0.0], 3.0);
+        dl2.push_raw_add(0, [0.0; 4], Rect::new(4.0, 0.0, 4.0, 4.0), a, [0.0, 0.0], 3.0);
+        dl2.push_raw_add(0, [0.0; 4], Rect::new(8.0, 0.0, 4.0, 4.0), a, [0.0, 0.0], 3.0);
+        let (v2, b2) = build_vertices(&dl2.quads, 1);
+        assert_eq!(v2.len(), 18);
+        assert_eq!(b2.len(), 2, "additive quads must not share a batch with alpha quads");
+        assert_eq!((b2[0].start, b2[0].count, b2[0].additive), (0, 6, false));
+        assert_eq!((b2[1].start, b2[1].count, b2[1].additive), (6, 12, true));
+        assert!(dl2.quads[1].additive && dl2.quads[1].rot == 0.0);
+        assert!(!dl2.quads[0].additive && dl2.quads[0].rot == 0.0);
     }
 }
