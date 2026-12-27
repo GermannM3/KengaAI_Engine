@@ -27,12 +27,14 @@
 //!   SFX synthesis (swept oscillators and filtered noise bursts with an
 //!   exponential decay envelope); no asset files needed.
 
+pub mod filter;
 pub mod output;
 pub mod synth;
 
 pub use output::{
     backend_name, device_count, open_output, pcm16_from_f32, AudioOutput, BUFFER_COUNT, BUFFER_FRAMES,
 };
+pub use filter::{apply_filter, bandpass, highpass, lowpass, Biquad, FilterKind};
 pub use synth::{noise_burst, tone, Wave};
 
 use std::sync::Arc;

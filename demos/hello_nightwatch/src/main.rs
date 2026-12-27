@@ -24,7 +24,7 @@
 //!
 //! Run: `cargo run --release -p hello_nightwatch --offline -- hello_nightwatch.ppm`
 
-use kengai_audio::{encode_wav_pcm16, noise_burst, tone, AudioMixer, PlayParams, Wave};
+use kengai_audio::{bandpass, encode_wav_pcm16, highpass, lowpass, noise_burst, tone, AudioMixer, PlayParams, Wave};
 use renderer_2d::{Atlas, Camera2D, Config2D, DrawList, FilterMode, Rect, Renderer2D, Texture};
 use std::sync::Arc;
 
@@ -999,81 +999,93 @@ fn render_soundscape(path: &str) -> Result<(usize, f32, f32, usize), String> {
     let mut ev: Vec<ClipEvent> = Vec::new();
     let mut add = |t: f32, clip: kengai_audio::AudioClip, vol: f32| ev.push(ClipEvent { t, clip, vol });
 
-    // ---------- scene 1: street bed (rain hiss + low rumble + E-minor sub drone), ends with the hard cut at 5.7 s
+    // ---------- shared low pad (E minor) running through all three scenes: adds mid/low-mid body
+    add(0.0, tone(82.4, 82.4, total_secs + 0.02, sr, 0.050, 0.0, Wave::Sine), 1.0);
+    add(0.0, tone(123.5, 123.5, total_secs + 0.02, sr, 0.050, 0.0, Wave::Sine), 1.0);
+    add(0.0, tone(164.8, 164.8, total_secs + 0.02, sr, 0.045, 0.0, Wave::Sine), 1.0);
+    add(0.0, tone(196.0, 196.0, total_secs + 0.02, sr, 0.040, 0.0, Wave::Sine), 1.0);
+    add(0.0, tone(246.9, 246.9, total_secs + 0.02, sr, 0.040, 0.0, Wave::Sine), 1.0);
+    add(0.0, tone(329.6, 329.6, total_secs + 0.02, sr, 0.045, 0.0, Wave::Sine), 1.0);
+    add(0.0, tone(392.0, 392.0, total_secs + 0.02, sr, 0.038, 0.0, Wave::Sine), 1.0);
+    add(0.0, tone(493.9, 493.9, total_secs + 0.02, sr, 0.034, 0.0, Wave::Sine), 1.0);
+    add(0.0, tone(587.3, 587.3, total_secs + 0.02, sr, 0.020, 0.0, Wave::Sine), 1.0);
+    // soft mid-band city/room bed (band-passed noise around 720 Hz), runs through all scenes
+    add(0.0, lowpass(&bandpass(&noise_burst(total_secs + 0.02, sr, 0.26, 0.0, 9, 0.6), 720.0, 0.6), 2_600.0), 1.0);
+
+    // ---------- scene 1: street bed — rain hiss (low-passed + mid band-pass "patter"), low rumble, sub drone
     let street_len = T_CUT_INTERIOR + 0.02;
-    add(0.0, noise_burst(street_len, sr, 0.20, 0.0, 7, 0.58), 1.0);
-    add(0.0, noise_burst(street_len, sr, 0.24, 0.0, 11, 0.035), 1.0);
-    add(0.0, tone(41.2, 41.2, street_len, sr, 0.17, 0.0, Wave::Sine), 1.0);
-    add(0.0, tone(82.4, 82.4, street_len, sr, 0.065, 0.0, Wave::Triangle), 1.0);
-    add(0.0, tone(123.5, 123.5, street_len, sr, 0.045, 0.0, Wave::Sine), 1.0);
-    add(0.0, tone(164.8, 164.8, street_len, sr, 0.028, 0.0, Wave::Sine), 1.0);
-    add(0.55, noise_burst(2.4, sr, 0.42, 2.0, 31, 0.02), 1.0);
-    add(0.55, tone(68.0, 32.0, 2.2, sr, 0.24, 1.7, Wave::Sine), 1.0);
-    add(0.90, tone(150.0, 84.0, 0.55, sr, 0.20, 2.6, Wave::Saw), 1.0);
-    add(0.90, noise_burst(0.55, sr, 0.12, 3.2, 17, 0.22), 1.0);
-    add(2.45, tone(140.0, 78.0, 0.60, sr, 0.18, 2.2, Wave::Saw), 1.0);
-    add(2.45, noise_burst(0.60, sr, 0.11, 3.0, 21, 0.2), 1.0);
-    add(T_HURT, tone(190.0, 88.0, 0.26, sr, 0.24, 6.0, Wave::Saw), 1.0);
-    add(T_HURT, noise_burst(0.20, sr, 0.18, 10.0, 19, 0.4), 1.0);
-    add(CAST1_START, tone(210.0, 1350.0, 0.58, sr, 0.11, 0.4, Wave::Triangle), 1.0);
-    add(CAST1_START, noise_burst(0.55, sr, 0.08, 0.5, 23, 0.9), 1.0);
-    add(T_LASH, tone(2600.0, 380.0, 0.30, sr, 0.26, 5.0, Wave::Square), 1.0);
-    add(T_LASH, noise_burst(0.50, sr, 0.30, 6.5, 41, 0.82), 1.0);
+    add(0.0, lowpass(&noise_burst(street_len, sr, 0.24, 0.0, 7, 0.58), 3_200.0), 1.0);
+    add(0.0, bandpass(&noise_burst(street_len, sr, 0.30, 0.0, 8, 0.60), 1_050.0, 0.7), 1.0);
+    add(0.0, lowpass(&noise_burst(street_len, sr, 0.22, 0.0, 11, 0.10), 140.0), 1.0);
+    add(0.0, tone(41.2, 41.2, street_len, sr, 0.12, 0.0, Wave::Sine), 1.0);
+    add(0.0, lowpass(&tone(82.4, 82.4, street_len, sr, 0.07, 0.0, Wave::Triangle), 520.0), 1.0);
+    add(0.55, lowpass(&noise_burst(2.4, sr, 0.38, 2.0, 31, 0.20), 650.0), 1.0);
+    add(0.55, tone(68.0, 32.0, 2.2, sr, 0.26, 1.7, Wave::Sine), 1.0);
+    add(0.90, lowpass(&tone(150.0, 84.0, 0.55, sr, 0.20, 2.6, Wave::Saw), 900.0), 1.0);
+    add(0.90, lowpass(&noise_burst(0.55, sr, 0.12, 3.2, 17, 0.22), 800.0), 1.0);
+    add(2.45, lowpass(&tone(140.0, 78.0, 0.60, sr, 0.18, 2.2, Wave::Saw), 850.0), 1.0);
+    add(2.45, lowpass(&noise_burst(0.60, sr, 0.11, 3.0, 21, 0.2), 750.0), 1.0);
+    add(T_HURT, lowpass(&tone(190.0, 88.0, 0.26, sr, 0.24, 6.0, Wave::Saw), 1_200.0), 1.0);
+    add(T_HURT, lowpass(&noise_burst(0.20, sr, 0.18, 10.0, 19, 0.4), 1_500.0), 1.0);
+    add(CAST1_START, lowpass(&tone(210.0, 1350.0, 0.58, sr, 0.11, 0.4, Wave::Triangle), 4_500.0), 1.0);
+    add(CAST1_START, lowpass(&noise_burst(0.55, sr, 0.08, 0.5, 23, 0.9), 5_000.0), 1.0);
+    add(T_LASH, lowpass(&tone(2600.0, 380.0, 0.30, sr, 0.20, 5.0, Wave::Square), 4_200.0), 1.0);
+    add(T_LASH, lowpass(&noise_burst(0.50, sr, 0.24, 6.5, 41, 0.82), 3_800.0), 1.0);
     add(T_LASH, tone(92.0, 40.0, 0.32, sr, 0.34, 8.0, Wave::Sine), 1.0);
     for (k, t0) in [0.02f32, 0.05, 0.08, 0.10].iter().enumerate() {
-        add(T_LASH + t0, noise_burst(0.18, sr, 0.20, 14.0, 43 + k as u32 * 2, 0.5), 1.0);
-        add(T_LASH + t0, tone(420.0, 120.0, 0.14, sr, 0.13, 12.0, Wave::Square), 1.0);
+        add(T_LASH + t0, lowpass(&noise_burst(0.18, sr, 0.16, 14.0, 43 + k as u32 * 2, 0.5), 3_200.0), 1.0);
+        add(T_LASH + t0, lowpass(&tone(420.0, 120.0, 0.14, sr, 0.13, 12.0, Wave::Square), 2_500.0), 1.0);
     }
-    add(T_SLASH_VFX, noise_burst(0.28, sr, 0.24, 8.0, 51, 0.95), 1.0);
-    add(T_SLASH_VFX, tone(1100.0, 220.0, 0.22, sr, 0.14, 7.0, Wave::Triangle), 1.0);
-    add(T_MELEE, noise_burst(0.18, sr, 0.21, 14.0, 53, 0.5), 1.0);
-    add(T_MELEE + 0.05, noise_burst(0.18, sr, 0.21, 14.0, 55, 0.5), 1.0);
-    add(CAST2_START, tone(170.0, 1800.0, 0.36, sr, 0.12, 0.3, Wave::Triangle), 1.0);
-    add(CAST2_START, noise_burst(0.34, sr, 0.09, 0.4, 61, 0.9), 1.0);
-    add(T_STORM, tone(3200.0, 190.0, 0.50, sr, 0.28, 3.6, Wave::Square), 1.0);
-    add(T_STORM, noise_burst(0.80, sr, 0.36, 4.0, 71, 0.88), 1.0);
+    add(T_SLASH_VFX, lowpass(&noise_burst(0.28, sr, 0.24, 8.0, 51, 0.95), 5_000.0), 1.0);
+    add(T_SLASH_VFX, lowpass(&tone(1100.0, 220.0, 0.22, sr, 0.14, 7.0, Wave::Triangle), 3_500.0), 1.0);
+    add(T_MELEE, lowpass(&noise_burst(0.18, sr, 0.21, 14.0, 53, 0.5), 4_000.0), 1.0);
+    add(T_MELEE + 0.05, lowpass(&noise_burst(0.18, sr, 0.21, 14.0, 55, 0.5), 4_000.0), 1.0);
+    add(CAST2_START, lowpass(&tone(170.0, 1800.0, 0.36, sr, 0.12, 0.3, Wave::Triangle), 5_000.0), 1.0);
+    add(CAST2_START, lowpass(&noise_burst(0.34, sr, 0.09, 0.4, 61, 0.9), 5_500.0), 1.0);
+    add(T_STORM, lowpass(&tone(3200.0, 190.0, 0.50, sr, 0.21, 3.6, Wave::Square), 4_200.0), 1.0);
+    add(T_STORM, lowpass(&noise_burst(0.80, sr, 0.28, 4.0, 71, 0.88), 3_800.0), 1.0);
     add(T_STORM, tone(84.0, 30.0, 0.45, sr, 0.38, 5.0, Wave::Sine), 1.0);
-    add(T_STORM, noise_burst(1.40, sr, 0.26, 2.2, 73, 0.02), 1.0);
+    add(T_STORM, lowpass(&noise_burst(1.40, sr, 0.24, 2.2, 73, 0.10), 220.0), 1.0);
     for (k, dt) in [0.12f32, 0.22, 0.32].iter().enumerate() {
-        add(T_STORM + dt, noise_burst(0.22, sr, 0.22, 12.0, 75 + k as u32 * 2, 0.6), 1.0);
-        add(T_STORM + dt, tone(2200.0, 300.0, 0.18, sr, 0.16, 8.0, Wave::Square), 1.0);
+        add(T_STORM + dt, lowpass(&noise_burst(0.22, sr, 0.17, 12.0, 75 + k as u32 * 2, 0.6), 3_200.0), 1.0);
+        add(T_STORM + dt, lowpass(&tone(2200.0, 300.0, 0.18, sr, 0.16, 8.0, Wave::Square), 4_500.0), 1.0);
     }
     add(5.15, tone(72.0, 72.0, 1.0, sr, 0.16, 2.4, Wave::Sine), 1.0);
-    add(5.15, tone(144.0, 144.0, 0.9, sr, 0.07, 3.0, Wave::Sine), 1.0);
+    add(5.15, tone(144.0, 144.0, 0.9, sr, 0.08, 3.0, Wave::Sine), 1.0);
 
     // ---------- scene 2: interior room tone + hard-cut whoosh + panel slide + loot chime
     let room_len = (T_CUT_BOSS - T_CUT_INTERIOR) + 0.05;
-    add(T_CUT_INTERIOR, noise_burst(room_len, sr, 0.11, 0.0, 91, 0.020), 1.0);
+    add(T_CUT_INTERIOR, lowpass(&noise_burst(room_len, sr, 0.22, 0.0, 91, 0.30), 500.0), 1.0);
     add(T_CUT_INTERIOR, tone(41.2, 41.2, room_len, sr, 0.12, 0.0, Wave::Sine), 1.0);
-    add(T_CUT_INTERIOR, tone(329.6, 329.6, room_len, sr, 0.022, 0.0, Wave::Sine), 1.0);
-    add(T_CUT_INTERIOR, noise_burst(0.26, sr, 0.24, 6.0, 95, 0.5), 1.0);
-    add(T_CUT_INTERIOR, tone(300.0, 90.0, 0.22, sr, 0.16, 6.0, Wave::Triangle), 1.0);
-    add(6.05, noise_burst(0.32, sr, 0.14, 5.0, 97, 0.9), 1.0);
-    add(6.05, tone(520.0, 880.0, 0.25, sr, 0.08, 2.0, Wave::Triangle), 1.0);
-    add(6.25, tone(880.0, 880.0, 0.65, sr, 0.15, 3.2, Wave::Sine), 1.0);
-    add(6.42, tone(1318.5, 1318.5, 0.70, sr, 0.13, 3.0, Wave::Sine), 1.0);
-    add(6.60, tone(1760.0, 1760.0, 0.85, sr, 0.11, 2.6, Wave::Sine), 1.0);
-    add(6.30, noise_burst(0.80, sr, 0.06, 3.0, 99, 0.95), 1.0);
-    add(6.55, tone(110.0, 110.0, 0.7, sr, 0.10, 2.2, Wave::Sine), 1.0);
+    add(T_CUT_INTERIOR, tone(329.6, 329.6, room_len, sr, 0.030, 0.0, Wave::Sine), 1.0);
+    add(T_CUT_INTERIOR, lowpass(&noise_burst(0.26, sr, 0.24, 6.0, 95, 0.5), 2_500.0), 1.0);
+    add(T_CUT_INTERIOR, lowpass(&tone(300.0, 90.0, 0.22, sr, 0.16, 6.0, Wave::Triangle), 1_500.0), 1.0);
+    add(6.05, lowpass(&noise_burst(0.32, sr, 0.14, 5.0, 97, 0.9), 3_500.0), 1.0);
+    add(6.05, lowpass(&tone(520.0, 880.0, 0.25, sr, 0.08, 2.0, Wave::Triangle), 2_800.0), 1.0);
+    add(6.25, tone(880.0, 880.0, 0.65, sr, 0.13, 3.2, Wave::Sine), 1.0);
+    add(6.42, tone(1318.5, 1318.5, 0.70, sr, 0.10, 3.0, Wave::Sine), 1.0);
+    add(6.60, tone(1760.0, 1760.0, 0.85, sr, 0.08, 2.6, Wave::Sine), 1.0);
+    add(6.30, lowpass(&noise_burst(0.80, sr, 0.06, 3.0, 99, 0.95), 5_000.0), 1.0);
+    add(6.55, tone(110.0, 110.0, 0.7, sr, 0.11, 2.2, Wave::Sine), 1.0);
 
     // ---------- scene 3: boss (entry growl, slam, roar)
     let boss_len = (total_secs - T_CUT_BOSS) + 0.05;
-    add(T_CUT_BOSS, noise_burst(boss_len, sr, 0.12, 0.0, 92, 0.022), 1.0);
-    add(T_CUT_BOSS, tone(36.7, 34.0, boss_len, sr, 0.18, 0.0, Wave::Sine), 1.0);
-    add(T_CUT_BOSS, tone(73.4, 73.4, boss_len, sr, 0.07, 0.0, Wave::Saw), 1.0);
-    add(T_CUT_BOSS, noise_burst(0.24, sr, 0.20, 6.0, 101, 0.4), 1.0);
-    add(7.25, tone(95.0, 55.0, 0.95, sr, 0.28, 1.8, Wave::Saw), 1.0);
-    add(7.25, noise_burst(0.95, sr, 0.18, 2.0, 111, 0.15), 1.0);
-    add(7.55, noise_burst(0.22, sr, 0.20, 12.0, 105, 0.25), 1.0);
-    add(7.72, noise_burst(0.22, sr, 0.22, 12.0, 107, 0.25), 1.0);
-    add(T_SLAM, tone(70.0, 26.0, 0.75, sr, 0.50, 3.2, Wave::Sine), 1.0);
-    add(T_SLAM, noise_burst(0.95, sr, 0.42, 3.0, 115, 0.05), 1.0);
-    add(T_SLAM, noise_burst(0.50, sr, 0.30, 5.0, 117, 0.7), 1.0);
-    add(T_SLAM + 0.02, tone(200.0, 90.0, 0.25, sr, 0.22, 6.0, Wave::Saw), 1.0);
-    add(T_SLAM + 0.16, noise_burst(0.60, sr, 0.16, 4.0, 119, 0.35), 1.0);
-    add(T_ROAR, tone(120.0, 70.0, 1.0, sr, 0.30, 1.6, Wave::Saw), 1.0);
-    add(T_ROAR, tone(240.0, 140.0, 1.0, sr, 0.15, 2.0, Wave::Square), 1.0);
-    add(T_ROAR, noise_burst(1.0, sr, 0.24, 1.8, 113, 0.25), 1.0);
+    add(T_CUT_BOSS, lowpass(&noise_burst(boss_len, sr, 0.22, 0.0, 92, 0.30), 480.0), 1.0);
+    add(T_CUT_BOSS, tone(36.7, 34.0, boss_len, sr, 0.12, 0.0, Wave::Sine), 1.0);
+    add(T_CUT_BOSS, lowpass(&tone(73.4, 73.4, boss_len, sr, 0.08, 0.0, Wave::Saw), 450.0), 1.0);
+    add(T_CUT_BOSS, lowpass(&noise_burst(0.24, sr, 0.20, 6.0, 101, 0.4), 2_000.0), 1.0);
+    add(7.25, lowpass(&tone(95.0, 55.0, 0.95, sr, 0.28, 1.8, Wave::Saw), 900.0), 1.0);
+    add(7.25, lowpass(&noise_burst(0.95, sr, 0.18, 2.0, 111, 0.15), 700.0), 1.0);
+    add(7.55, lowpass(&noise_burst(0.22, sr, 0.20, 12.0, 105, 0.25), 900.0), 1.0);
+    add(7.72, lowpass(&noise_burst(0.22, sr, 0.22, 12.0, 107, 0.25), 900.0), 1.0);
+    add(T_SLAM, tone(70.0, 26.0, 0.75, sr, 0.52, 3.2, Wave::Sine), 1.0);
+    add(T_SLAM, lowpass(&noise_burst(0.95, sr, 0.38, 3.0, 115, 0.10), 320.0), 1.0);
+    add(T_SLAM, lowpass(&noise_burst(0.50, sr, 0.30, 5.0, 117, 0.7), 3_500.0), 1.0);
+    add(T_SLAM + 0.02, lowpass(&tone(200.0, 90.0, 0.25, sr, 0.22, 6.0, Wave::Saw), 1_200.0), 1.0);
+    add(T_SLAM + 0.16, lowpass(&noise_burst(0.60, sr, 0.16, 4.0, 119, 0.35), 1_600.0), 1.0);
+    add(T_ROAR, lowpass(&tone(120.0, 70.0, 1.0, sr, 0.30, 1.6, Wave::Saw), 1_100.0), 1.0);
+    add(T_ROAR, lowpass(&tone(240.0, 140.0, 1.0, sr, 0.15, 2.0, Wave::Square), 1_400.0), 1.0);
+    add(T_ROAR, lowpass(&noise_burst(1.0, sr, 0.24, 1.8, 113, 0.25), 1_000.0), 1.0);
 
     ev.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
 
