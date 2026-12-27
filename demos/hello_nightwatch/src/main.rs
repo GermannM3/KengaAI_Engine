@@ -24,7 +24,7 @@
 //!
 //! Run: `cargo run --release -p hello_nightwatch --offline -- hello_nightwatch.ppm`
 
-use kengai_audio::{bandpass, encode_wav_pcm16, highpass, lowpass, noise_burst, tone, AudioMixer, PlayParams, Wave};
+use kengai_audio::{bandpass, delay, encode_wav_pcm16, highpass, lowpass, noise_burst, reverb, tone, AudioMixer, PlayParams, Wave};
 use renderer_2d::{Atlas, Camera2D, Config2D, DrawList, FilterMode, Rect, Renderer2D, Texture};
 use std::sync::Arc;
 
@@ -1019,7 +1019,7 @@ fn render_soundscape(path: &str) -> Result<(usize, f32, f32, usize), String> {
     add(0.0, lowpass(&noise_burst(street_len, sr, 0.22, 0.0, 11, 0.10), 140.0), 1.0);
     add(0.0, tone(41.2, 41.2, street_len, sr, 0.12, 0.0, Wave::Sine), 1.0);
     add(0.0, lowpass(&tone(82.4, 82.4, street_len, sr, 0.07, 0.0, Wave::Triangle), 520.0), 1.0);
-    add(0.55, lowpass(&noise_burst(2.4, sr, 0.38, 2.0, 31, 0.20), 650.0), 1.0);
+    add(0.55, reverb(&lowpass(&noise_burst(2.4, sr, 0.38, 2.0, 31, 0.20), 650.0), 0.78, 0.45, 0.45, 1.4), 1.0);
     add(0.55, tone(68.0, 32.0, 2.2, sr, 0.26, 1.7, Wave::Sine), 1.0);
     add(0.90, lowpass(&tone(150.0, 84.0, 0.55, sr, 0.20, 2.6, Wave::Saw), 900.0), 1.0);
     add(0.90, lowpass(&noise_burst(0.55, sr, 0.12, 3.2, 17, 0.22), 800.0), 1.0);
@@ -1030,7 +1030,7 @@ fn render_soundscape(path: &str) -> Result<(usize, f32, f32, usize), String> {
     add(CAST1_START, lowpass(&tone(210.0, 1350.0, 0.58, sr, 0.11, 0.4, Wave::Triangle), 4_500.0), 1.0);
     add(CAST1_START, lowpass(&noise_burst(0.55, sr, 0.08, 0.5, 23, 0.9), 5_000.0), 1.0);
     add(T_LASH, lowpass(&tone(2600.0, 380.0, 0.30, sr, 0.20, 5.0, Wave::Square), 4_200.0), 1.0);
-    add(T_LASH, lowpass(&noise_burst(0.50, sr, 0.24, 6.5, 41, 0.82), 3_800.0), 1.0);
+    add(T_LASH, reverb(&delay(&lowpass(&noise_burst(0.50, sr, 0.24, 6.5, 41, 0.82), 3_800.0), 0.09, 0.35, 0.35), 0.6, 0.3, 0.35, 0.5), 1.0);
     add(T_LASH, tone(92.0, 40.0, 0.32, sr, 0.34, 8.0, Wave::Sine), 1.0);
     for (k, t0) in [0.02f32, 0.05, 0.08, 0.10].iter().enumerate() {
         add(T_LASH + t0, lowpass(&noise_burst(0.18, sr, 0.16, 14.0, 43 + k as u32 * 2, 0.5), 3_200.0), 1.0);
@@ -1043,7 +1043,7 @@ fn render_soundscape(path: &str) -> Result<(usize, f32, f32, usize), String> {
     add(CAST2_START, lowpass(&tone(170.0, 1800.0, 0.36, sr, 0.12, 0.3, Wave::Triangle), 5_000.0), 1.0);
     add(CAST2_START, lowpass(&noise_burst(0.34, sr, 0.09, 0.4, 61, 0.9), 5_500.0), 1.0);
     add(T_STORM, lowpass(&tone(3200.0, 190.0, 0.50, sr, 0.21, 3.6, Wave::Square), 4_200.0), 1.0);
-    add(T_STORM, lowpass(&noise_burst(0.80, sr, 0.28, 4.0, 71, 0.88), 3_800.0), 1.0);
+    add(T_STORM, reverb(&delay(&lowpass(&noise_burst(0.80, sr, 0.28, 4.0, 71, 0.88), 3_800.0), 0.11, 0.35, 0.3), 0.82, 0.3, 0.4, 0.8), 1.0);
     add(T_STORM, tone(84.0, 30.0, 0.45, sr, 0.38, 5.0, Wave::Sine), 1.0);
     add(T_STORM, lowpass(&noise_burst(1.40, sr, 0.24, 2.2, 73, 0.10), 220.0), 1.0);
     for (k, dt) in [0.12f32, 0.22, 0.32].iter().enumerate() {
@@ -1062,9 +1062,9 @@ fn render_soundscape(path: &str) -> Result<(usize, f32, f32, usize), String> {
     add(T_CUT_INTERIOR, lowpass(&tone(300.0, 90.0, 0.22, sr, 0.16, 6.0, Wave::Triangle), 1_500.0), 1.0);
     add(6.05, lowpass(&noise_burst(0.32, sr, 0.14, 5.0, 97, 0.9), 3_500.0), 1.0);
     add(6.05, lowpass(&tone(520.0, 880.0, 0.25, sr, 0.08, 2.0, Wave::Triangle), 2_800.0), 1.0);
-    add(6.25, tone(880.0, 880.0, 0.65, sr, 0.13, 3.2, Wave::Sine), 1.0);
-    add(6.42, tone(1318.5, 1318.5, 0.70, sr, 0.10, 3.0, Wave::Sine), 1.0);
-    add(6.60, tone(1760.0, 1760.0, 0.85, sr, 0.08, 2.6, Wave::Sine), 1.0);
+    add(6.25, reverb(&tone(880.0, 880.0, 0.65, sr, 0.13, 3.2, Wave::Sine), 0.7, 0.3, 0.5, 0.9), 1.0);
+    add(6.42, reverb(&tone(1318.5, 1318.5, 0.70, sr, 0.10, 3.0, Wave::Sine), 0.7, 0.3, 0.5, 0.9), 1.0);
+    add(6.60, reverb(&tone(1760.0, 1760.0, 0.85, sr, 0.08, 2.6, Wave::Sine), 0.7, 0.3, 0.5, 0.9), 1.0);
     add(6.30, lowpass(&noise_burst(0.80, sr, 0.06, 3.0, 99, 0.95), 5_000.0), 1.0);
     add(6.55, tone(110.0, 110.0, 0.7, sr, 0.11, 2.2, Wave::Sine), 1.0);
 
@@ -1074,18 +1074,18 @@ fn render_soundscape(path: &str) -> Result<(usize, f32, f32, usize), String> {
     add(T_CUT_BOSS, tone(36.7, 34.0, boss_len, sr, 0.12, 0.0, Wave::Sine), 1.0);
     add(T_CUT_BOSS, lowpass(&tone(73.4, 73.4, boss_len, sr, 0.08, 0.0, Wave::Saw), 450.0), 1.0);
     add(T_CUT_BOSS, lowpass(&noise_burst(0.24, sr, 0.20, 6.0, 101, 0.4), 2_000.0), 1.0);
-    add(7.25, lowpass(&tone(95.0, 55.0, 0.95, sr, 0.28, 1.8, Wave::Saw), 900.0), 1.0);
+    add(7.25, reverb(&lowpass(&tone(95.0, 55.0, 0.95, sr, 0.28, 1.8, Wave::Saw), 900.0), 0.75, 0.4, 0.4, 0.7), 1.0);
     add(7.25, lowpass(&noise_burst(0.95, sr, 0.18, 2.0, 111, 0.15), 700.0), 1.0);
     add(7.55, lowpass(&noise_burst(0.22, sr, 0.20, 12.0, 105, 0.25), 900.0), 1.0);
     add(7.72, lowpass(&noise_burst(0.22, sr, 0.22, 12.0, 107, 0.25), 900.0), 1.0);
     add(T_SLAM, tone(70.0, 26.0, 0.75, sr, 0.52, 3.2, Wave::Sine), 1.0);
-    add(T_SLAM, lowpass(&noise_burst(0.95, sr, 0.38, 3.0, 115, 0.10), 320.0), 1.0);
+    add(T_SLAM, reverb(&lowpass(&noise_burst(0.95, sr, 0.38, 3.0, 115, 0.10), 320.0), 0.85, 0.45, 0.45, 1.0), 1.0);
     add(T_SLAM, lowpass(&noise_burst(0.50, sr, 0.30, 5.0, 117, 0.7), 3_500.0), 1.0);
     add(T_SLAM + 0.02, lowpass(&tone(200.0, 90.0, 0.25, sr, 0.22, 6.0, Wave::Saw), 1_200.0), 1.0);
     add(T_SLAM + 0.16, lowpass(&noise_burst(0.60, sr, 0.16, 4.0, 119, 0.35), 1_600.0), 1.0);
-    add(T_ROAR, lowpass(&tone(120.0, 70.0, 1.0, sr, 0.30, 1.6, Wave::Saw), 1_100.0), 1.0);
-    add(T_ROAR, lowpass(&tone(240.0, 140.0, 1.0, sr, 0.15, 2.0, Wave::Square), 1_400.0), 1.0);
-    add(T_ROAR, lowpass(&noise_burst(1.0, sr, 0.24, 1.8, 113, 0.25), 1_000.0), 1.0);
+    add(T_ROAR, reverb(&lowpass(&tone(120.0, 70.0, 0.8, sr, 0.30, 1.8, Wave::Saw), 1_100.0), 0.8, 0.35, 0.45, 0.8), 1.0);
+    add(T_ROAR, reverb(&lowpass(&tone(240.0, 140.0, 0.8, sr, 0.15, 2.2, Wave::Square), 1_400.0), 0.8, 0.35, 0.45, 0.8), 1.0);
+    add(T_ROAR, reverb(&lowpass(&noise_burst(0.8, sr, 0.24, 2.0, 113, 0.25), 1_000.0), 0.8, 0.35, 0.45, 0.8), 1.0);
 
     ev.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
 
@@ -1108,6 +1108,14 @@ fn render_soundscape(path: &str) -> Result<(usize, f32, f32, usize), String> {
         mixer.render(&mut buf[..n * 2], n);
         out[cursor * 2..(cursor + n) * 2].copy_from_slice(&buf[..n * 2]);
         cursor += n;
+    }
+    // short fade-out at the very end so reverb/echo tails never click when the file stops
+    let fade_frames = ((sr as f32 * 0.15) as usize).min(total).max(1);
+    for i in 0..fade_frames {
+        let g = 1.0 - i as f32 / fade_frames as f32;
+        let n = total - 1 - i;
+        out[n * 2] *= g;
+        out[n * 2 + 1] *= g;
     }
     let mut peak = 0.0f32;
     let mut sum = 0.0f64;
