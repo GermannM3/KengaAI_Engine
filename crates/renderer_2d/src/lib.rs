@@ -591,11 +591,79 @@ struct BlitUbo {
     offset: [f32; 2],
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct PostUbo {
+    texel: [f32; 2],
+    dir: [f32; 2],
+    params: [f32; 4],
+}
+
+/// Stride between post-pass uniform slots (uniform buffer offsets must be 256-byte aligned).
+const POST_SLOT: u64 = 256;
+
 /// Texture sampling filter for sprites and the virtual→output blit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilterMode {
     Nearest,
     Linear,
+}
+
+/// HDR bloom + tonemap post-processing for [`Renderer2D::render`].
+///
+/// When `enabled`, the scene is rendered into a half-float (HDR) virtual target, bright texels
+/// above `threshold` are blurred at half resolution (two separable Gaussian iterations) and added
+/// back with `intensity`, everything is multiplied by `exposure` and mapped through the ACES filmic
+/// tonemap before the letterbox blit. Disabled by default (the legacy 8-bit path is unchanged).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PostSettings {
+    pub enabled: bool,
+    /// Bright-pass threshold in scene-linear HDR units (values above it feed the bloom).
+    pub threshold: f32,
+    /// How much of the blurred bright pass is added back to the scene.
+    pub intensity: f32,
+    /// Exposure applied before the tonemap.
+    pub exposure: f32,
+}
+
+impl Default for PostSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            threshold: 0.75,
+            intensity: 0.9,
+            exposure: 1.0,
+        }
+    }
+}
+
+impl PostSettings {
+    /// Post-processing with bloom enabled and default parameters.
+    pub fn bloom() -> Self {
+        Self { enabled: true, ..Self::default() }
+    }
+
+    /// Finite, clamped copy of the settings (NaN/inf fall back to defaults).
+    pub fn sanitized(&self) -> Self {
+        let d = Self::default();
+        let fix = |v: f32, def: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { def };
+        Self {
+            enabled: self.enabled,
+            threshold: fix(self.threshold, d.threshold, 0.0, 8.0),
+            intensity: fix(self.intensity, d.intensity, 0.0, 4.0),
+            exposure: fix(self.exposure, d.exposure, 0.05, 8.0),
+        }
+    }
+}
+
+/// ACES filmic tonemap (Narkowicz fit) used by the post composite pass, exposed for tests and
+/// CPU-side preview tools. Input is scene-linear; output is clamped to `0..1`.
+pub fn aces_tonemap(x: f32) -> f32 {
+    if !x.is_finite() || x <= 0.0 {
+        return 0.0;
+    }
+    let v = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+    v.clamp(0.0, 1.0)
 }
 
 /// Output configuration for [`Renderer2D::render`].
@@ -611,6 +679,8 @@ pub struct Config2D {
     pub integer_scale: bool,
     /// Clear colour of the virtual frame (RGBA 0..1).
     pub clear: [f32; 4],
+    /// Optional HDR bloom + ACES tonemap post-processing (disabled by default).
+    pub post: PostSettings,
 }
 
 impl Default for Config2D {
@@ -621,6 +691,7 @@ impl Default for Config2D {
             filter: FilterMode::Nearest,
             integer_scale: false,
             clear: [0.02, 0.03, 0.07, 1.0],
+            post: PostSettings::default(),
         }
     }
 }
@@ -649,6 +720,11 @@ pub struct Renderer2D {
     sprite_pipeline: wgpu::RenderPipeline,
     additive_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
+    post_layout: wgpu::BindGroupLayout,
+    bright_pipeline: wgpu::RenderPipeline,
+    blur_pipeline: wgpu::RenderPipeline,
+    composite_pipeline: wgpu::RenderPipeline,
+    post_ring: wgpu::Buffer,
     quad_buf: wgpu::Buffer,
     blit_buf: wgpu::Buffer,
     sampler_nearest: wgpu::Sampler,
@@ -663,9 +739,17 @@ pub struct Renderer2D {
     output_size: [u32; 2],
     virtual_tex: wgpu::Texture,
     virtual_view: wgpu::TextureView,
+    bloom_a_tex: wgpu::Texture,
+    bloom_a_view: wgpu::TextureView,
+    bloom_b_tex: wgpu::Texture,
+    bloom_b_view: wgpu::TextureView,
+    bloom_size: [u32; 2],
+    ldr_tex: wgpu::Texture,
+    ldr_view: wgpu::TextureView,
     out_tex: wgpu::Texture,
     out_view: wgpu::TextureView,
     blit_bg: wgpu::BindGroup,
+    blit_bg_post: wgpu::BindGroup,
     readback: wgpu::Buffer,
     readback_row: u32,
     pixels: Vec<u32>,
@@ -853,7 +937,7 @@ impl Renderer2D {
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    format: wgpu::TextureFormat::Rgba16Float,
                     blend: Some(blend),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -890,7 +974,7 @@ impl Renderer2D {
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    format: wgpu::TextureFormat::Rgba16Float,
                     blend: Some(additive_blend),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -925,6 +1009,61 @@ impl Renderer2D {
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
+        });
+
+        let post_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("r2d_post_layout"),
+            entries: &[
+                uniform_entry(0, std::mem::size_of::<PostUbo>() as u64),
+                tex_entry(1),
+                tex_entry(2),
+                samp_entry(3),
+            ],
+        });
+        let post_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("r2d_post_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("post.wgsl"))),
+        });
+        let post_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("r2d_post_pl"),
+            bind_group_layouts: &[Some(&post_layout)],
+            immediate_size: 0,
+        });
+        let make_post_pipeline = |label: &str, entry: &str, format: wgpu::TextureFormat| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&post_pl),
+                vertex: wgpu::VertexState {
+                    module: &post_sm,
+                    entry_point: Some("vs_full"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &post_sm,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive,
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let bright_pipeline = make_post_pipeline("r2d_bright_pipeline", "fs_bright", wgpu::TextureFormat::Rgba16Float);
+        let blur_pipeline = make_post_pipeline("r2d_blur_pipeline", "fs_blur", wgpu::TextureFormat::Rgba16Float);
+        let composite_pipeline = make_post_pipeline("r2d_composite_pipeline", "fs_composite", wgpu::TextureFormat::Rgba8Unorm);
+        let post_ring = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("r2d_post_ring"),
+            size: POST_SLOT * 6,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
 
         let vb = device.create_buffer(&wgpu::BufferDescriptor {
@@ -963,6 +1102,14 @@ impl Renderer2D {
             mapped_at_creation: false,
         });
         let blit_bg = make_blit_bg(&device, &blit_layout, &blit_buf, &virtual_view, &sampler_nearest);
+        let att_tex = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let bloom_a_tex = make_dummy(att_tex);
+        let bloom_a_view = bloom_a_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bloom_b_tex = make_dummy(att_tex);
+        let bloom_b_view = bloom_b_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let ldr_tex = make_dummy(att_tex);
+        let ldr_view = ldr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let blit_bg_post = make_blit_bg(&device, &blit_layout, &blit_buf, &ldr_view, &sampler_nearest);
 
         let mut r = Self {
             instance,
@@ -976,6 +1123,11 @@ impl Renderer2D {
             sprite_pipeline,
             additive_pipeline,
             blit_pipeline,
+            post_layout,
+            bright_pipeline,
+            blur_pipeline,
+            composite_pipeline,
+            post_ring,
             quad_buf,
             blit_buf,
             sampler_nearest,
@@ -988,9 +1140,17 @@ impl Renderer2D {
             output_size: [0, 0],
             virtual_tex,
             virtual_view,
+            bloom_a_tex,
+            bloom_a_view,
+            bloom_b_tex,
+            bloom_b_view,
+            bloom_size: [1, 1],
+            ldr_tex,
+            ldr_view,
             out_tex,
             out_view,
             blit_bg,
+            blit_bg_post,
             readback,
             readback_row: 4,
             pixels: Vec::new(),
@@ -1076,23 +1236,40 @@ impl Renderer2D {
         let oh = output_size[1].max(1);
         let virt_changed = self.virtual_size != [vw, vh];
         if virt_changed {
-            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("r2d_virtual"),
-                size: wgpu::Extent3d {
-                    width: vw,
-                    height: vh,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
-            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-            self.virtual_tex = tex;
-            self.virtual_view = view;
+            let mk = |label: &str, w: u32, h: u32, format: wgpu::TextureFormat| {
+                self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+            };
+            // Scene target is half-float (HDR) so additive glows accumulate without 8-bit clipping.
+            let scene = mk("r2d_scene_hdr", vw, vh, wgpu::TextureFormat::Rgba16Float);
+            self.virtual_view = scene.create_view(&wgpu::TextureViewDescriptor::default());
+            self.virtual_tex = scene;
+            // Half-resolution bloom ping-pong targets.
+            let bw = (vw + 1) / 2;
+            let bh = (vh + 1) / 2;
+            let ba = mk("r2d_bloom_a", bw, bh, wgpu::TextureFormat::Rgba16Float);
+            self.bloom_a_view = ba.create_view(&wgpu::TextureViewDescriptor::default());
+            self.bloom_a_tex = ba;
+            let bb = mk("r2d_bloom_b", bw, bh, wgpu::TextureFormat::Rgba16Float);
+            self.bloom_b_view = bb.create_view(&wgpu::TextureViewDescriptor::default());
+            self.bloom_b_tex = bb;
+            self.bloom_size = [bw, bh];
+            // LDR composite target (virtual resolution, tonemapped), then blitted to the output.
+            let ldr = mk("r2d_ldr", vw, vh, wgpu::TextureFormat::Rgba8Unorm);
+            self.ldr_view = ldr.create_view(&wgpu::TextureViewDescriptor::default());
+            self.ldr_tex = ldr;
             self.virtual_size = [vw, vh];
         }
         let out_changed = self.output_size != [ow, oh];
@@ -1134,6 +1311,7 @@ impl Renderer2D {
                 &self.sampler_linear
             };
             self.blit_bg = make_blit_bg(&self.device, &self.blit_layout, &self.blit_buf, &self.virtual_view, sampler);
+            self.blit_bg_post = make_blit_bg(&self.device, &self.blit_layout, &self.blit_buf, &self.ldr_view, sampler);
             self.blit_filter = filter;
         }
     }
@@ -1224,6 +1402,76 @@ impl Renderer2D {
                 }
             }
         }
+        let post = cfg.post.sanitized();
+        if post.enabled {
+            let [bw, bh] = self.bloom_size;
+            let tx = 1.0 / vw as f32;
+            let ty = 1.0 / vh as f32;
+            let bx = 1.0 / bw as f32;
+            let by = 1.0 / bh as f32;
+            let ubos: [PostUbo; 6] = [
+                PostUbo { texel: [tx, ty], dir: [0.0, 0.0], params: [post.threshold, 0.0, 0.0, 0.0] },
+                PostUbo { texel: [bx, by], dir: [1.0, 0.0], params: [0.0, 0.0, 1.0, 0.0] },
+                PostUbo { texel: [bx, by], dir: [0.0, 1.0], params: [0.0, 0.0, 1.0, 0.0] },
+                PostUbo { texel: [bx, by], dir: [1.0, 0.0], params: [0.0, 0.0, 2.0, 0.0] },
+                PostUbo { texel: [bx, by], dir: [0.0, 1.0], params: [0.0, 0.0, 2.0, 0.0] },
+                PostUbo { texel: [0.0, 0.0], dir: [0.0, 0.0], params: [post.intensity, post.exposure, 0.0, 0.0] },
+            ];
+            for (i, u) in ubos.iter().enumerate() {
+                self.queue.write_buffer(&self.post_ring, i as u64 * POST_SLOT, bytemuck::bytes_of(u));
+            }
+            let ubo_size = std::mem::size_of::<PostUbo>() as u64;
+            let post_bg = |slot: usize, a: &wgpu::TextureView, b: &wgpu::TextureView| {
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("r2d_post_bg"),
+                    layout: &self.post_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &self.post_ring,
+                                offset: slot as u64 * POST_SLOT,
+                                size: std::num::NonZeroU64::new(ubo_size),
+                            }),
+                        },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(a) },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(b) },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler_linear) },
+                    ],
+                })
+            };
+            // (slot, pipeline, destination view, tex_a, tex_b)
+            let steps: [(usize, &wgpu::RenderPipeline, &wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView); 6] = [
+                (0, &self.bright_pipeline, &self.bloom_a_view, &self.virtual_view, &self.virtual_view),
+                (1, &self.blur_pipeline, &self.bloom_b_view, &self.bloom_a_view, &self.bloom_a_view),
+                (2, &self.blur_pipeline, &self.bloom_a_view, &self.bloom_b_view, &self.bloom_b_view),
+                (3, &self.blur_pipeline, &self.bloom_b_view, &self.bloom_a_view, &self.bloom_a_view),
+                (4, &self.blur_pipeline, &self.bloom_a_view, &self.bloom_b_view, &self.bloom_b_view),
+                (5, &self.composite_pipeline, &self.ldr_view, &self.virtual_view, &self.bloom_a_view),
+            ];
+            for (slot, pipeline, dst, a, b) in steps {
+                let bg = post_bg(slot, a, b);
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("r2d_post_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                rp.set_pipeline(pipeline);
+                rp.set_bind_group(0, &bg, &[]);
+                rp.draw(0..3, 0..1);
+            }
+        }
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("r2d_blit_pass"),
@@ -1242,7 +1490,7 @@ impl Renderer2D {
                 multiview_mask: None,
             });
             rp.set_pipeline(&self.blit_pipeline);
-            rp.set_bind_group(0, &self.blit_bg, &[]);
+            rp.set_bind_group(0, if post.enabled { &self.blit_bg_post } else { &self.blit_bg }, &[]);
             rp.draw(0..6, 0..1);
         }
         enc.copy_texture_to_buffer(
@@ -1561,5 +1809,38 @@ mod tests {
         assert_eq!((b2[1].start, b2[1].count, b2[1].additive), (6, 12, true));
         assert!(dl2.quads[1].additive && dl2.quads[1].rot == 0.0);
         assert!(!dl2.quads[0].additive && dl2.quads[0].rot == 0.0);
+    }
+    #[test]
+    fn post_settings_and_aces_tonemap() {
+        let d = PostSettings::default();
+        assert!(!d.enabled && d.threshold == 0.75 && d.intensity == 0.9 && d.exposure == 1.0);
+        assert!(PostSettings::bloom().enabled);
+        // Config2D default keeps post disabled (legacy 8-bit path).
+        let cfg = Config2D::default();
+        assert!(!cfg.post.enabled);
+        // Sanitising clamps ranges and replaces non-finite values with defaults.
+        let bad = PostSettings { enabled: true, threshold: -3.0, intensity: f32::NAN, exposure: 100.0 };
+        let ok = bad.sanitized();
+        assert!(ok.enabled);
+        assert_eq!(ok.threshold, 0.0);
+        assert_eq!(ok.intensity, d.intensity);
+        assert_eq!(ok.exposure, 8.0);
+        let inf = PostSettings { enabled: false, threshold: f32::INFINITY, intensity: -1.0, exposure: 0.0 }.sanitized();
+        assert_eq!((inf.threshold, inf.intensity, inf.exposure), (d.threshold, 0.0, 0.05));
+        // ACES fit: monotonic, 0 -> 0, clamps to 1, non-finite -> 0.
+        assert_eq!(aces_tonemap(0.0), 0.0);
+        assert_eq!(aces_tonemap(-2.0), 0.0);
+        assert_eq!(aces_tonemap(f32::NAN), 0.0);
+        assert_eq!(aces_tonemap(100.0), 1.0);
+        let mut prev = 0.0f32;
+        for i in 1..200 {
+            let v = aces_tonemap(i as f32 * 0.05);
+            assert!(v >= prev, "aces must be monotonic at {}", i);
+            prev = v;
+        }
+        // Mid grey 0.18 maps into a sensible display range, HDR 2.0 stays below 1.
+        let m = aces_tonemap(0.18);
+        assert!(m > 0.1 && m < 0.5, "aces(0.18) = {m}");
+        assert!(aces_tonemap(2.0) > 0.8 && aces_tonemap(2.0) <= 1.0);
     }
 }

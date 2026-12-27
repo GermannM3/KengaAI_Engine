@@ -152,6 +152,7 @@ fn main() {
         filter: FilterMode::Nearest,
         integer_scale: true,
         clear: [0.02, 0.03, 0.08, 1.0],
+        post: renderer_2d::PostSettings::default(),
     };
     let write_res = match r.render(&draw, &camera, &cfg) {
         Ok(px) => write_ppm(&out_path, px, cfg.output_size[0], cfg.output_size[1]).map_err(|e| e.to_string()),
@@ -173,6 +174,7 @@ fn main() {
         filter: FilterMode::Linear,
         integer_scale: false,
         clear: [0.0, 0.0, 0.0, 1.0],
+        post: renderer_2d::PostSettings::default(),
     };
     let corners = match r.render(&draw, &camera, &cfg2) {
         Ok(px2) => {

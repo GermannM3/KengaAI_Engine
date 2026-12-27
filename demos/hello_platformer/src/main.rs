@@ -192,6 +192,7 @@ fn render_scene(
         filter: FilterMode::Nearest,
         integer_scale: true,
         clear: [0.02, 0.03, 0.08, 1.0],
+        post: renderer_2d::PostSettings::default(),
     };
     let res = match r.render(draw, cam, &cfg) {
         Ok(px) => write_ppm(out_path, px, cfg.output_size[0], cfg.output_size[1]),

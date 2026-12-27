@@ -978,6 +978,7 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
         filter: FilterMode::Linear,
         integer_scale: true,
         clear: [0.02, 0.03, 0.05, 1.0],
+        post: renderer_2d::PostSettings { enabled: true, threshold: 0.68, intensity: 0.95, exposure: 1.12 },
     };
     let cam = Camera2D::new([0.0, 0.0], 1.0);
     let px = r.render(&draw, &cam, &cfg)?;

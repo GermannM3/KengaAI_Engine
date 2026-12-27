@@ -23,7 +23,7 @@
 | CPU-фолбэк | `renderer_soft` (без теней/постобработки) | ✅ |
 | Runtime | `kengai_runtime`: `FixedStep` (аккумулятор, alpha, лимиты, отброшенные тики), action-ввод (`RawInput`, `Binding`, `InputMap`, `ActionInput`: мёртвые зоны, `pressed`/`held`/`released`, `axis`, ремап с разрешением конфликтов), `RuntimeConfig`/`WindowMode` (валидация, флаги, fullscreen-toggle), фасад `Runtime` (`begin_frame`/`for_each_step`/`pause_reset`); 15 тестов + 3 doc-теста | 🟡 (логика без окна/winit: окно, поверхность и опрос устройств остаются за фронтендом; NEPTUNE пока на своём вводе/цикле) |
 | Аудио | `kengai_audio`: WAV PCM 8/16/24/32 + float 32/64 + EXTENSIBLE, микшер до 64 голосов (ресемплинг, скорость, цикл, equal-power pan, фейды), шины Master/Music/Sfx/Voice, кроссфейд музыки, пауза, sidechain-дакинг, позиционные хелперы; вывод на устройство — Windows `winmm` waveOut (`open_output`/`AudioOutput`, 3 буфера × 1024 кадра, на других ОС заглушка); синтез SFX (`tone`/`noise_burst`/`Wave`: свип-тон и фильтрованный шум с затуханием); 20 тестов | 🟡 (без OGG/MP3-декодера, стриминга, слоистой музыки, эффектов обработки и вывода на не-Windows ОС) |
-| 2D-рендер, физика и спрайты | `renderer_2d` (ортокамера, атласы, тайлмапы, параллакс, батчинг, letterbox, поворот квадов, аддитивный блендинг; 6 тестов) + `kengai_physics2d` (swept AABB, one-way, движущиеся платформы, триггеры, контроллер с coyote time/jump buffer; 14 тестов) + `kengai_sprite` (листы, клипы Once/Loop/PingPong, события кадров, state machine Bool/NotBool/Trigger/OnFinish/Always; 10 тестов) + `kengai_audio` (микшер/шины/кроссфейд/дакинг; 14 тестов) + демо `hello_platformer` | 🟡 (без 2D-света, runtime/UI, OGG/вывода звука и 2D-редактора) |
+| 2D-рендер, физика и спрайты | `renderer_2d` (ортокамера, атласы, тайлмапы, параллакс, батчинг, letterbox, поворот квадов, аддитивный блендинг, HDR `Rgba16Float`, bloom + ACES-тонмаппинг через `Config2D.post`; 7 тестов) + `kengai_physics2d` (swept AABB, one-way, движущиеся платформы, триггеры, контроллер с coyote time/jump buffer; 14 тестов) + `kengai_sprite` (листы, клипы Once/Loop/PingPong, события кадров, state machine Bool/NotBool/Trigger/OnFinish/Always; 10 тестов) + `kengai_audio` (микшер/шины/кроссфейд/дакинг; 14 тестов) + демо `hello_platformer` | 🟡 (без 2D-света, runtime/UI, OGG/вывода звука и 2D-редактора) |
 | Минимальный пример | `demos/hello_kenga` (сцена в коде → кадр PPM, GPU/CPU) | ✅ |
 | Документация | `docs/` (старт, архитектура, cookbook, roadmap, contributing, changelog) | ✅ |
 | CI | `.github/workflows/ci.yml` (check + unit-тесты логических крейтов) | ✅ |
@@ -63,7 +63,7 @@ Sfx (выстрел, попадание, взрыв, урон, удар, наг�
 action-ввод, конфиг окна; 15 тестов + 3 doc-теста); в NEPTUNE мировая карта 6 островов на `[M]`
 с быстрым перелётом. Остальное — честный список того, чего нет:
 
-- ✅ **2D-рендер (renderer_2d, 0.2.0, 6 тестов; демо hello_2d, hello_platformer, hello_nightwatch):** ортокамера, батчинг спрайтов, поворот квадов и аддитивный блендинг (0.2.0)
+- ✅ **2D-рендер (renderer_2d, 0.3.0, 7 тестов; демо hello_2d, hello_platformer, hello_nightwatch):** ортокамера, батчинг спрайтов, поворот квадов и аддитивный блендинг (0.2.0), HDR-таргет `Rgba16Float` и пост-цепочка `PostSettings`/`Config2D.post` — bright-pass, 2× разделимое гауссово размытие half-res, composite + ACES-тонмаппинг (0.3.0)
   (атласы, tint, сортировка `(z, текстура)`), тайлмапы с отсечением, параллакс-слои, виртуальное
   разрешение + letterbox/pillarbox, PNG-загрузка. 🟡 Осталось: Y-сортировка/чанки для больших
   карт, 2D-свет/эмиссия, 9-slice и UI-примитивы, пост для 2D, гибрид «2D-фоны + 3D-скиннинг».
@@ -156,6 +156,10 @@ Steam/Linux. Остальные
 - 🟡 графика — учебный/черновой 3D-арт (простые формы, процедурные материалы): до фотореализма
   референса далеко, нет скиннинга/ткани/частиц-объёмов; у босса нет анимации шагов, инвентарь
   статичен.
+- ✅ HDR + bloom + ACES в `renderer_2d` 0.3.0: сцена в `Rgba16Float` (аддитив больше не клиппится
+  в 8 бит), `PostSettings { enabled, threshold, intensity, exposure }` / `Config2D.post`, bright-pass →
+  2× гауссово размытие half-res → composite + ACES; включено в `hello_nightwatch` (мягкое свечение
+  фар/окон/рекламы/ауры/молний/луча добычи и HUD); 7 тестов.
 - ⬜ 3D-срез на `renderer_gpu` (изометрическая камера, ночной город из мешей, свет фар/фонарей/неона,
   SSR на мокром асфальте, дождь и брызги частицами, аура/молнии аддитивными эффектами, герой на
   GPU-скиннинге + плащ `kengai_cloth`).

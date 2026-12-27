@@ -61,7 +61,7 @@ kengai_audio = { version = "0.3.0", path = "crates/audio" }
 kengai_runtime = { version = "0.1.0", path = "crates/runtime" }
 renderer_wgpu = { version = "0.1.0", path = "crates/renderer_wgpu" }
 renderer_gpu = { version = "0.1.0", path = "crates/renderer_gpu" }
-renderer_2d = { version = "0.2.0", path = "crates/renderer_2d" }
+renderer_2d = { version = "0.3.0", path = "crates/renderer_2d" }
 asset_gltf = { version = "0.1.0", path = "crates/asset_gltf" }
 audio_rodio = { version = "0.1.0", path = "crates/audio_rodio" }
 script_rhai = { version = "0.1.0", path = "crates/script_rhai" }
