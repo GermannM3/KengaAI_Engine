@@ -9,15 +9,22 @@
   `blender -b --python blender_street.py -- street_raw.png 1280 720 72` (~46 с).
 - `post_street.py` — грейд рендера: bloom, холодный сине-серый грейд, дымка сверху, запечённый
   дождь, виньетка, зерно: `python post_street.py street_raw.png street.png`.
-- `blender_chars.py` — персонажи с прозрачным фоном (RGBA): герой (стойка/каст, плащ с синей
-  окантовкой, светящийся клинок), гуль (шаг A/B, выпад, павший), босс-зверь. Запуск:
-  `blender -b --python blender_chars.py -- chars 80 512` (~12 с). Спрайты обрезаются по альфа-границе
-  (`getbbox`) и кладутся в `assets/`.
+- `blender_chars.py` — персонажи с прозрачным фоном (RGBA): герой (стойка, каст, удар, урон; плащ с
+  синей окантовкой, светящийся клинок), гуль (шаг A/B/C, выпад, замах с поднятыми когтями, павший),
+  босс-зверь. Запуск: `blender -b --python blender_chars.py -- chars 80 512` (~18 с, 11 спрайтов).
+  Спрайты обрезаются по альфа-границе (`getbbox`) и кладутся в `assets/`.
+- `blender_interior.py` + `post_interior.py` — тёмный интерьер для второй и третьей сцен (плитка с
+  мокрым блеском, стена с дверью, плакатами, красными неоновыми рунами-эмиссивами и красной
+  подсветкой, скамьи, урна, куча битой плитки, потолочные холодные полосы; ортокамера 33°/46°,
+  1280×720, 72 spp, ~6 с) → `assets/interior.png` (1,27 МБ); грейд `post_interior.py` — сильный
+  bloom неона, холодные тени, виньетка, зерно.
 
-Результаты уже лежат в `assets/`: `street.png` (1280×720), `hero_idle.png`, `hero_cast.png`,
-`ghoul_a.png`, `ghoul_b.png`, `ghoul_lunge.png`, `ghoul_dead.png`, `boss.png`.
-Остальные ассеты (атлас эффектов `fx.png`, HUD `hud.png`/`hud_fill.png`, полосы каста) делает
-`../gen_assets.py` (PIL).
+Результаты уже лежат в `assets/`: `street.png`, `interior.png` (1280×720), `hero_idle.png`,
+`hero_cast.png`, `hero_slash.png`, `hero_hurt.png`, `ghoul_a.png`, `ghoul_b.png`, `ghoul_c.png`,
+`ghoul_lunge.png`, `ghoul_attack.png`, `ghoul_dead.png`, `boss.png`.
+Остальные ассеты делает PIL: `../gen_assets.py` (атлас эффектов `fx.png`, HUD `hud.png`/`hud_fill.png`,
+полосы каста) и `../gen_ui_v3.py` (плашка `label_loot.png`, имя `boss_name.png`, панель
+`panel_inventory.png` с рендером героя).
 
 Это учебный/черновой 3D-арт (простые формы, процедурные материалы), а не финальные модели:
 движок поверх него добавляет аддитивные эффекты (`renderer_2d` 0.2.0: поворот квадов и
