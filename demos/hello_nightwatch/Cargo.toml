@@ -1,0 +1,10 @@
+[package]
+name = "hello_nightwatch"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "KengaAI Engine night-patrol ARPG slice: renderer_2d + kengai_audio (rainy isometric night intersection, electric aura, ghouls, chain lightning, HUD; offscreen 1280x720 PPM + key frames + offline soundscape WAV)"
+
+[dependencies]
+renderer_2d.workspace = true
+kengai_audio.workspace = true

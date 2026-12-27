@@ -21,6 +21,7 @@ cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p a
 cargo run --release -p hello_kenga --offline -- hello_kenga.ppm   # первый 3D-кадр: сцена → PPM (GPU/CPU)
 cargo run --release -p hello_2d --offline -- hello_2d.ppm         # первый 2D-кадр: тайлмап + параллакс + спрайты → PPM
 cargo run --release -p hello_platformer --offline -- pl.ppm        # 2D-платформер: физика + спрайты + тайлмап → PPM
+cargo run --release -p hello_nightwatch --offline -- nw.ppm        # срез «ночной дозор»: ливень, аура, гули, молнии, HUD → PPM
 ```
 
 ## Документация
@@ -32,7 +33,7 @@ cargo run --release -p hello_platformer --offline -- pl.ppm        # 2D-плат
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — честный статус относительно Unity-пробелов (что сделано, что осталось);
 - [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) — сборка, тесты, стиль, коммиты;
 - [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — история изменений движка;
-- минимальные примеры: [`demos/hello_kenga`](demos/hello_kenga/src/main.rs) (3D: сцена в коде → кадр 1280×720 с точечным светом, SSAO и CPU-фолбэком) и [`demos/hello_2d`](demos/hello_2d/src/main.rs) (2D: тайлмап, параллакс, атлас, спрайты через `renderer_2d`), [`demos/hello_platformer`](demos/hello_platformer/src/main.rs) (2D-платформер: `renderer_2d` + `kengai_physics2d` + `kengai_sprite`);
+- минимальные примеры: [`demos/hello_kenga`](demos/hello_kenga/src/main.rs) (3D: сцена в коде → кадр 1280×720 с точечным светом, SSAO и CPU-фолбэком) и [`demos/hello_2d`](demos/hello_2d/src/main.rs) (2D: тайлмап, параллакс, атлас, спрайты через `renderer_2d`), [`demos/hello_platformer`](demos/hello_platformer/src/main.rs) (2D-платформер: `renderer_2d` + `kengai_physics2d` + `kengai_sprite`), [`demos/hello_nightwatch`](demos/hello_nightwatch/src/main.rs) (срез «ночной дозор» под референс: ночной перекрёсток под дождём, электрическая аура героя, гули, цепные молнии, HUD на `renderer_2d` + офлайн-звук на `kengai_audio`);
 - CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (check основных крейтов + unit-тесты + сборка примеров).
 
 Подключение в новом проекте (пути относительно папки движка):
@@ -81,7 +82,7 @@ bytemuck = { version = "1", features = ["derive"] }
 |---|---|
 | `crates/engine_ecs`, `crates/script_rhai`, `crates/input` | Компилируются (`cargo check`). |
 | `crates/audio_rodio`, `crates/physics_rapier`, `crates/renderer_wgpu` | Устаревшие версии (написаны под старые API `rodio`/`rapier3d`/`wgpu 0.20`); требуют миграции на актуальные зависимости workspace. В NEPTUNE не используются (вместо них — `kengai_audio` — новый крейт без зависимостей, `kengai_physics` и `renderer_gpu`). |
-| `demos/hello_kenga`, `demos/hello_2d`, `demos/engine_soft_demo`, `demos/kengaquest`, `demos/ecs_bench`, `demos/render_offscreen` | Компилируются (`cargo check`); `hello_kenga` — минимальный 3D-пример для нового проекта, `hello_2d` — минимальный 2D-пример (тайлмап, параллакс, атлас, спрайты `renderer_2d`, проверен запуском), `render_offscreen` — CPU-рендер сцены в PNG. |
+| `demos/hello_kenga`, `demos/hello_2d`, `demos/engine_soft_demo`, `demos/kengaquest`, `demos/ecs_bench`, `demos/render_offscreen` | Компилируются (`cargo check`); `hello_kenga` — минимальный 3D-пример для нового проекта, `hello_2d` — минимальный 2D-пример (тайлмап, параллакс, атлас, спрайты `renderer_2d`, проверен запуском), `render_offscreen` — CPU-рендер сцены в PNG; `hello_platformer` и `hello_nightwatch` собираются в CI (`cargo build -p hello_platformer -p hello_nightwatch`). |
 
 ## Пример: физика (`kengai_physics`)
 
@@ -164,6 +165,7 @@ render_scene_argb_over(&scene, &assets, w, h, /*ssaa*/ 2, &background, &mut out,
 - `demos/hello_kenga` — минимальный 3D-пример (основа для нового проекта: `docs/GETTING_STARTED.md`)
 - `demos/hello_2d` — минимальный 2D-пример: тайлмап + параллакс + атлас + спрайты на `renderer_2d`
 - `demos/hello_platformer` — 2D-платформер: `renderer_2d` + `kengai_physics2d` + `kengai_sprite` (36×12 тайлов, one-way платформа, движущийся лифт, триггеры, state machine героя; ассеты — `demos/hello_platformer/gen_assets.py`)
+- `demos/hello_nightwatch` — срез «ночной дозор» (арт-цель следующей игры по референсу заказчика): `renderer_2d` + `kengai_audio`, скриптованный бой 5,7 с (60 Гц, без окна) — мокрый асфальт с отражениями фар и неона, 140 струй дождя, всплески и круги на лужах, электрическая аура героя в длинном плаще, 5 гулей с красными глазами (шаг/выпад/падение), «White Lash» и «Chain Storm» (цепные молнии, хлыст, вспышки, тряска камеры), HUD с красной/синей сферами, панелью умений, миникартой и полосами каста; офлайн-звук 6 с (45 событий: ливень, гул, суб-дрон, гром, рык, заряд, разряды, удары, колокол) в WAV PCM16; ассеты — `demos/hello_nightwatch/gen_assets.py`; кадры — `HELLO_NIGHTWATCH_SHOTS=<dir>`, звук — `HELLO_NIGHTWATCH_AUDIO=<file.wav>`
 - `demos/` — другие примеры: `kengaquest` (мини-игра на `engine_core` + `renderer_soft`), `engine_soft_demo`, `ecs_bench`, `render_offscreen`
 - `.github/workflows/ci.yml` — CI: check + unit-тесты логических крейтов + сборка примеров
 - `studio/` — нативное приложение-редактор (`kenga_studio`, `wry`/`tao`)

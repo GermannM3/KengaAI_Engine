@@ -31,6 +31,7 @@ members = [
     "demos/hello_kenga",
     "demos/hello_2d",
     "demos/hello_platformer",
+    "demos/hello_nightwatch",
 ]
 
 [workspace.package]

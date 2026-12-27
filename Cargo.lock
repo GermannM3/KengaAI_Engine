@@ -2128,6 +2128,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hello_nightwatch"
+version = "0.1.0"
+dependencies = [
+ "kengai_audio",
+ "renderer_2d",
+]
+
+[[package]]
 name = "hello_platformer"
 version = "0.1.0"
 dependencies = [
