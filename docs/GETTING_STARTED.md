@@ -13,14 +13,14 @@
 
 ```bash
 cargo check -p engine_core -p asset_gltf -p renderer_soft -p renderer_gpu \
-            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_water -p kengai_physics2d -p kengai_sprite -p kengai_audio
-cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p kengai_sprite -p kengai_audio -p renderer_2d
+            -p kengai_physics -p scene_editor -p animation -p kengai_cloth -p kengai_water -p kengai_physics2d -p kengai_sprite -p kengai_audio -p kengai_runtime
+cargo test  -p asset_gltf -p kengai_physics -p renderer_gpu -p scene_editor -p animation -p kengai_cloth -p kengai_particles -p kengai_decals -p kengai_water -p kengai_physics2d -p kengai_sprite -p kengai_audio -p kengai_runtime -p renderer_2d
 ```
 
 Ожидаемые результаты тестов: `asset_gltf` 4/4, `kengai_physics` 10/10, `kengai_physics2d` 14/14,
-`kengai_sprite` 10/10, `kengai_audio` 20/20, `renderer_gpu` 4/4, `scene_editor` 9/9, `animation` 6/6,
-`kengai_cloth` 3/3, `kengai_particles` 5/5, `kengai_decals` 3/3, `kengai_water` 5/5, `renderer_2d` 5/5
-(всего 98 тестов в 13 логических крейтах).
+`kengai_sprite` 10/10, `kengai_audio` 20/20, `kengai_runtime` 15/15 (+ 3 doc-теста), `renderer_gpu` 4/4,
+`scene_editor` 9/9, `animation` 6/6, `kengai_cloth` 3/3, `kengai_particles` 5/5, `kengai_decals` 3/3,
+`kengai_water` 5/5, `renderer_2d` 5/5 (всего 113 тестов в 14 логических крейтах).
 
 ## Первый кадр: `hello_kenga`
 
@@ -78,6 +78,7 @@ scene_editor = { path = "../KengaAI_Engine/crates/scene_editor" }
 animation    = { path = "../KengaAI_Engine/crates/animation" }
 kengai_cloth = { path = "../KengaAI_Engine/crates/cloth" }
 kengai_audio = { path = "../KengaAI_Engine/crates/audio" }
+kengai_runtime = { path = "../KengaAI_Engine/crates/runtime" }
 ```
 
 3. Для окна и ввода добавьте `winit = "0.30"` (как в игре NEPTUNE) или используйте offscreen-рендер,
@@ -98,6 +99,9 @@ kengai_audio = { path = "../KengaAI_Engine/crates/audio" }
 - `kengai_audio` — аудио: WAV PCM/float, микшер до 64 голосов, шины Master/Music/Sfx/Voice,
   кроссфейд, пауза, sidechain-дакинг, позиционные хелперы; вывод на устройство — Windows waveOut
   (`open_output`/`AudioOutput`), на других ОС заглушка; синтез SFX (`tone`/`noise_burst`/`Wave`);
+- `kengai_runtime` — runtime-логика: фиксированный шаг с `alpha` (`FixedStep`), action-ввод с мёртвыми
+  зонами и ремапом (`RawInput`/`Binding`/`InputMap`/`ActionInput`), конфиг окна (`RuntimeConfig`,
+  `WindowMode`, флаги) и фасад `Runtime` (окно/поверхность и опрос устройств — за фронтендом);
 - `renderer_soft` — CPU-фолбэк;
 - `asset_gltf` — загрузка GLB/GLTF (меши, скелеты, материалы);
 - `kengai_physics` — собственная физика твёрдых тел (ragdoll, сочленения, контакты);

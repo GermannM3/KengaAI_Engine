@@ -348,3 +348,39 @@ NPC ставит на шину `Voice` тихий триггер на длите
 взрыв, урон, удар, награда и UI-блип). Ограничения: нет OGG/MP3 (нужен внешний декодер), нет
 стриминга длинных треков, слоистой музыки и эффектов обработки (reverb/фильтры); вывод на
 устройство — только Windows waveOut (WASAPI/ALSA — задел).
+
+## 15. Runtime: фиксированный шаг и action-ввод (`kengai_runtime`)
+
+```rust
+use kengai_runtime::*;
+
+// Карта действий: клавиши, мышь, кнопки и оси геймпада (коды — сырые, от фронтенда).
+let mut map = InputMap::new();
+map.define("jump", &[Binding::key(b' ' as u16), Binding::pad_button(0)]);
+map.define("fire", &[Binding::mouse(0), Binding::pad_button(7)]);
+map.define("move_left", &[Binding::key(b'a' as u16), Binding::pad_axis(0, false)]);
+map.define("move_right", &[Binding::key(b'd' as u16), Binding::pad_axis(0, true)]);
+// Ремап: если клавиша занята другим действием, она снимается у него (имя вернётся).
+let donor = map.rebind("fire", 0, Binding::key(b'f' as u16))?;
+
+let cfg = RuntimeConfig { fixed_hz: 60, mode: WindowMode::Windowed, vsync: true, ..RuntimeConfig::default() };
+let mut rt = Runtime::new_checked(cfg, map)?; // validate() внутри
+
+// Кадр: фронтенд заполняет RawInput из winit/XInput и вызывает for_each_step.
+let mut raw = RawInput::new();
+raw.set_key(b' ' as u16, true).set_pad_axis(0, 0.9);
+rt.for_each_step(frame_dt, &raw, |input, dt, _tick| {
+    let jump = input.pressed("jump");          // фронт нажатия (один раз на кадр)
+    let move_x = input.axis("move_left", "move_right"); // -1..1 (клавиши + стик, мёртвая зона 0.2)
+    // world.step(&mut body, &mut state, &controller, &MoveInput { move_x, jump, ..Default::default() }, dt);
+});
+// Рендер с интерполяцией: rt.alpha() (0..1 между прошлым и следующим тиком).
+// Fullscreen-toggle по F11 и разбор флагов: cfg.toggle_fullscreen(); cfg.apply_args(&args);
+let _ = (donor, rt.alpha(), rt.sim_time());
+```
+
+`FixedStep`/`Runtime` не зависят от `winit`: окно, поверхность, опрос клавиатуры/геймпада и звук остаются
+у фронтенда, а фиксированный шаг, фронты действий, ремап с конфликтами и конфиг окна тестируются без
+окна и GPU. Длинные кадры обрезаются по `max_frame`, лишние тики сверх `max_steps` отбрасываются
+(`dropped_ticks`), поэтому «спираль смерти» не возникает; `alpha()` даёт плавность рендера при
+фиксированной симуляции.

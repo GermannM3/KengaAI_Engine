@@ -1,4 +1,55 @@
-## Не выпущено (фаза 40 — синтез SFX `kengai_audio::synth`, звук в NEPTUNE)
+## Не выпущено (фаза 41 — `kengai_runtime`: фиксированный шаг, action-ввод, конфиг окна)
+
+- `crates/runtime` (`kengai_runtime`, новый крейт, 15 unit-тестов + 3 doc-теста, без зависимостей):
+  runtime-логика, не требующая окна/GPU (окно, поверхность и опрос устройств остаются за фронтендом).
+  - `time::FixedStep`: `from_hz(hz)` (кламп 1..=1000 Гц), `from_step(sec)` (невалидное → 1/60),
+    `with_limits(max_frame, max_steps)` (по умолчанию 0.25 с / 8 шагов), `advance(frame_dt) -> u32`
+    (отрицательный/NaN dt → 0; кламп по `max_frame`; `steps = floor(acc/step + 1e-4)` — эпсилон
+    против f32-округления на точных границах; лишние шаги сверх `max_steps` отбрасываются в
+    `dropped_ticks`, остаток обнуляется), `alpha()` (доля для интерполяции рендера), `accumulator()`,
+    `time()` (`ticks·step + acc`), `tick_count()`, `dropped_ticks()`, `last_steps()`, `step_seconds()`,
+    `hz()`, `max_frame()`, `max_steps()`, `run(frame_dt, |dt, tick|)` (индексы тиков продолжаются
+    между вызовами), `reset()` (аккумулятор и alpha), `reset_all()` (+ счётчики).
+  - `input`: `RawInput` (клавиши 256, кнопки мыши 8, кнопки геймпада 32, оси 8; `set_*` игнорируют
+    выход за диапазон, оси клампятся в −1..1, NaN → 0; `clear`); `InputCode::{Key(u16), Mouse(u8),
+    PadButton(u8), PadAxis(u8)}`; `Binding { code, scale, deadzone }` (`key`, `mouse`, `pad_button`,
+    `pad_axis(axis, positive)`, `with_scale`, `with_deadzone`; `value()` — цифровые 0/1, ось после
+    мёртвой зоны `(|v|−dz)/(1−dz)·sign(v)·scale`, по умолчанию dz = 0.2; `conflicts_with` — один код
+    и (цифровой или тот же знак оси), поэтому `pad_axis(0, false)` и `pad_axis(0, true)` не
+    конфликтуют); `InputMap` (`define` с заменой и дедупликацией, `bind` с ошибкой при конфликте,
+    `rebind(action, slot, binding)` — заменяет бинд, снимает конфликтующий у другого действия и
+    возвращает его имя, `unbind`, `clear_action`, `find_conflict`, `bindings`, `contains`,
+    `action_names`, `len`, `evaluate` — сумма значений биндов с клампом −1..1); `ActionInput`
+    (`update(&raw)` считает значения и фронты `pressed`/`held`/`released` по порогу 0.5, `value`,
+    `held`, `pressed`, `released`, `axis(negative, positive)`, `map`/`map_mut`, `clear`; состояние
+    подстраивается после ребиндинга и добавления действий).
+  - `config`: `WindowMode::{Windowed, BorderlessFullscreen, ExclusiveFullscreen}` (`is_fullscreen`,
+    `as_str`); `RuntimeConfig { title, width, height, mode, vsync, fixed_hz, max_frame, max_steps }`
+    (`validate` — заголовок, размеры 1..=16384, частота 1..=1000, `max_frame` (0, 10], `max_steps`
+    1..=64; `fixed_step()`, `toggle_fullscreen()`, `parse_flag`/`apply_args`: `--windowed`,
+    `--fullscreen`, `--exclusive`, `--vsync`, `--no-vsync`, `--width=N`, `--height=N`, `--hz=N`);
+    `Runtime` — фасад (`new`/`new_checked`, `config`/`set_config` с пересборкой тайминга при смене
+    `fixed_hz`/`max_frame`/`max_steps`, `time`, `input`/`input_mut`/`input_map_mut`, `frame`, `alpha`,
+    `sim_time`, `begin_frame(dt, raw) -> steps`, `for_each_step(dt, raw, |input, step_dt, tick|)`,
+    `pause_reset`).
+  - Тесты (15): `steady_frames_produce_exact_tick_count`,
+    `variable_deltas_accumulate_and_alpha_interpolates`, `long_hitch_is_clamped_and_drops_backlog`,
+    `run_callback_indices_and_reset`, `raw_input_stores_and_sanitises`,
+    `binding_values_deadzone_and_scales`, `map_evaluates_actions_and_clamps`,
+    `action_input_reports_edges_and_axis`, `bind_rebind_conflict_and_unbind`,
+    `rebinding_while_running_resizes_state`, `default_config_is_valid_and_builds_fixed_step`,
+    `validation_rejects_bad_fields`, `flags_apply_in_order_and_ignore_unknown`,
+    `runtime_facade_steps_input_and_time`, `runtime_checked_config_and_set_config`; + doc-тесты
+    времени, ввода и фасада. Все 14 логических крейтов — **113/113**.
+- CI: `-p kengai_runtime` добавлен в `cargo check` и `cargo test` (Ubuntu + Windows).
+- Документация движка: README (крейт `runtime`, интеграция фазы 41, счётчики 113), `docs/README.md`,
+  `docs/ARCHITECTURE.md` (раздел «Runtime (`kengai_runtime`)», карта крейтов, ограничения),
+  `docs/COOKBOOK.md` (рецепт 15 «Runtime: фиксированный шаг и action-ввод»), `docs/ROADMAP.md`
+  (runtime-логика — сделано; остаток: окно/поверхность winit в крейтах, адаптер ввода NEPTUNE,
+  интеграция в цикл игры, ремап в UI), `GETTING_STARTED`/`CONTRIBUTING` (15 тестов, 113 всего),
+  `docs/CHANGELOG.md`.
+
+## 41de62e — фаза 40: синтез SFX `kengai_audio::synth`, звук в NEPTUNE
 
 - `crates/audio` (`kengai_audio` 0.3.0, +3 unit-теста → 20/20, без новых зависимостей): модуль
   `synth` — процедурные звуковые эффекты без ассетов.

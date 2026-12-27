@@ -15,6 +15,7 @@ engine_core  ── базовые типы: Mat4, Scene/Node/Mesh, AnimationCli
    ├────────── kengai_physics2d — 2D-физика платформера: swept AABB, one-way, движущиеся платформы, триггеры
    ├────────── kengai_sprite    — покадровая 2D-спрайт-анимация: листы, клипы, события, state machine
    ├────────── kengai_audio     — аудио: WAV PCM/float, микшер (64 голоса), шины, кроссфейд, дакинг, вывод waveOut, SFX-синтез
+   ├────────── kengai_runtime   — runtime-логика: фиксированный шаг, action-ввод (ремап, мёртвые зоны), конфиг окна
    ├────────── kengai_particles / kengai_decals — CPU-частицы (атлас-ячейки) и декали
    └────────── scene_editor    — FlyCamera, пикинг, Move/Rotate/Scale, undo/redo, JSON сцен
 ```
@@ -146,6 +147,35 @@ Always}` (хелперы `flag`/`not_flag`/`trigger`/`on_finish`/`always`). `set
 запускает новый клип с нуля; цепочки (например `Always`) разрешаются в том же `update` (не более
 `states.len() + 1` шагов); неиспользованные триггеры очищаются в конце шага. `last_transition` —
 последний переход, `frame()`/`uv()` — текущий кадр.
+
+## Runtime (`kengai_runtime`)
+
+Крейт без зависимостей (чистый Rust; окно/поверхность/ввод с устройств остаются за фронтендом).
+- **Время** — `FixedStep`: `from_hz(hz)` (шаг `1/hz`, кламп 1..=1000 Гц) или `from_step(sec)`; `with_limits(max_frame,
+  max_steps)` (по умолчанию 0.25 с и 8 шагов); `advance(frame_dt) -> steps` (неотрицательный конечный dt, кламп по
+  `max_frame`; `steps = floor(acc/step + 1e-4)`, лишние тики сверх `max_steps` отбрасываются и накапливаются в
+  `dropped_ticks`, остаток обнуляется; `alpha = acc/step` — доля для интерполяции рендера); `run(frame_dt,
+  |dt, tick|)` вызывает замыкание на каждый шаг с глобальным номером тика; `time() = ticks·step + acc`; `reset`
+  сбрасывает аккумулятор/alpha, `reset_all` — ещё и счётчики.
+- **Ввод** — `RawInput` (клавиши 256, кнопки мыши 8, кнопки геймпада 32, оси 8; `set_key/set_mouse/set_pad_button/
+  set_pad_axis/clear`, оси клампятся в −1..1, NaN → 0), `InputCode::{Key(u16), Mouse(u8), PadButton(u8),
+  PadAxis(u8)}`, `Binding { code, scale, deadzone }` (`key/mouse/pad_button/pad_axis(axis, positive)`,
+  `with_scale/with_deadzone`; цифровые дают 0/1, ось после мёртвой зоны `(|v|−dz)/(1−dz)·sign(v)·scale`; `conflicts_with`
+  — одинаковый код и (для цифровых или одинаковый знак оси)); `InputMap` (`define`, `bind` с ошибкой при
+  конфликте, `rebind(action, slot, binding)` — заменяет бинд и снимает конфликтующий у другого действия,
+  возвращая его имя, `unbind`, `clear_action`, `find_conflict`, `evaluate` — сумма значений биндов, кламп −1..1);
+  `ActionInput` (`update(&raw)` считает значения и фронты `pressed`/`held`/`released` по порогу 0.5, `value`,
+  `held`, `pressed`, `released`, `axis(negative, positive)`; после ребинда/добавления действий состояние
+  подстраивается; `clear` гасит значения и фронты).
+- **Конфиг** — `WindowMode::{Windowed, BorderlessFullscreen, ExclusiveFullscreen}` (`is_fullscreen`, `as_str`),
+  `RuntimeConfig { title, width, height, mode, vsync, fixed_hz, max_frame, max_steps }` (`validate` — заголовок,
+  размеры 1..=16384, частота 1..=1000, `max_frame` (0, 10], `max_steps` 1..=64; `fixed_step()`, `toggle_fullscreen`,
+  `parse_flag`/`apply_args`: `--windowed`, `--fullscreen`, `--exclusive`, `--vsync`, `--no-vsync`, `--width=N`,
+  `--height=N`, `--hz=N`).
+- **Фасад** — `Runtime { config, time, input, frame }`: `new(config, map)` / `new_checked` (валидирует),
+  `begin_frame(dt, raw) -> steps` (обновляет ввод, двигает аккумулятор), `for_each_step(dt, raw,
+  |input, step_dt, tick|)` (фронтенд вызывает `World2D::step`/игровую логику), `alpha`, `sim_time`, `frame`,
+  `input`/`input_mut`/`input_map_mut`, `config`/`set_config` (смена тайминга пересобирает `FixedStep`), `pause_reset`.
 
 ## Аудио (`kengai_audio`)
 
@@ -292,7 +322,8 @@ JSON без паник; повторяющиеся id в группах проп
 слоёв-масок), `kengai_sprite` (покадровая анимация и state machine, без скелетной 2D-анимации/меша
 деформаций) и демо `hello_platformer`; есть `kengai_audio` (WAV PCM/float, микшер, шины,
 кроссфейд, дакинг; вывод на устройство — winmm waveOut на Windows, на других ОС заглушка; без
-OGG/MP3-декодера, стриминга, слоистой музыки и эффектов), но нет runtime окна/ввода, UI-тулкита
+OGG/MP3-декодера, стриминга, слоистой музыки и эффектов); есть `kengai_runtime` (фиксированный шаг,
+action-ввод, конфиг окна; без окна/winit и поверхности — это делает фронтенд), но нет UI-тулкита
 со шрифтами и 2D-редактора; консолей и мобильных платформ нет;
 точечные источники без теней; SSAO depth-only.
 
