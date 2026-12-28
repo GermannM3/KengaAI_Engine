@@ -1,13 +1,16 @@
 //! Hello Nightwatch: a scripted night-patrol ARPG slice on `renderer_2d`
 //! (v0.2: rotated quads + additive blending) and `kengai_audio`.
 //!
-//! Art pipeline (v3.5): the rainy night intersection plate (`assets/street.png`) and the
+//! Art pipeline (v3.6): the rainy night intersection plate (`assets/street.png`) and the
 //! hero idle sprite come from the local SDXL pipeline; the character animation poses are
 //! the NightWatch AI pack (`D:\NightWatch\assets\sprites\ai`, manifest copied to
 //! `assets/anim_manifest.json`): hero idle/cast_v2/slash_v2/hit_v2/guard, werewolf
 //! idle/walk/lunge/dead (in the `ghoul_*.png` slots) and alpha boss. Timings and motion
 //! parameters (bob, walk fps, lunge/hit scale pulses, death squash/sink/rotate) follow
-//! that manifest. The interior plate, fx atlas, HUD and cast bars are unchanged.
+//! that manifest through the engine crate `kengai_assets2d` (JSON manifest parser,
+//! clip library, animation state machine, PNG/WebP loader); sprites are decoded by
+//! `kengai_assets2d::image_io` and uploaded via `renderer_2d::Texture::from_rgba`.
+//! The interior plate, fx atlas, HUD and cast bars are unchanged.
 //!
 //! No window: a fixed 60 Hz script (5.7 s) drives five ghouls that close in on the
 //! hunter, claw him once, get lashed by "White Lash" (chain lightning), two are cut
@@ -73,20 +76,9 @@ const HERO_PX: f32 = 205.0;
 const GHOUL_PX: f32 = 132.0;
 const BOSS_PX: f32 = 250.0;
 
-// AI animation pose pack manifest (NightWatch) embedded for reference/asserts; timings below mirror it.
+// AI animation pose pack manifest (NightWatch), embedded and parsed by `kengai_assets2d`:
+// actor states, textures, fps, hold_s and parsed motion parameters drive the demo (no hard-coded timings).
 const ANIM_MANIFEST: &str = include_str!("../assets/anim_manifest.json");
-const HERO_HEIGHT_M: f32 = 2.25;
-const WOLF_HEIGHT_M: f32 = 2.65;
-const HERO_IDLE_BOB_M: f32 = 0.02;
-const HERO_IDLE_BOB_HZ: f32 = 2.2;
-const HERO_HOLD_SLASH: f32 = 0.30;
-const HERO_HOLD_HIT: f32 = 0.24;
-const WOLF_WALK_FPS: f32 = 5.9;
-const WOLF_BOB_M: f32 = 0.09;
-const WOLF_BOB_HZ: f32 = 9.0;
-const WOLF_LUNGE_HOLD: f32 = 0.40;
-const WOLF_HIT_DECAY: f32 = 0.14;
-const WOLF_DEATH_S: f32 = 0.38;
 
 const HERO_HOME: [f32; 2] = [640.0, 452.0];
 const RAIN_DROPS: usize = 140;
@@ -462,7 +454,90 @@ fn write_ppm(path: &str, pixels: &[u32], w: u32, h: u32) -> Result<(), String> {
     std::fs::write(path, out).map_err(|e| e.to_string())
 }
 
+/// Timings and motion parameters extracted from `anim_manifest.json` via `kengai_assets2d`.
+struct HeroTune {
+    height_m: f32,
+    bob_m: f32,
+    bob_hz: f32,
+    hold_slash: f32,
+    hold_hit: f32,
+}
+
+struct WolfTune {
+    height_m: f32,
+    bob_m: f32,
+    bob_hz: f32,
+    walk_fps: f32,
+    lunge_hold: f32,
+    lunge_pulse: [f32; 3],
+    hit_gain: f32,
+    hit_decay: f32,
+    squash: [f32; 3],
+    sink_m: f32,
+    rotate_rad: f32,
+    rotate_s: f32,
+}
+
+struct BossTune {
+    height_m: f32,
+    lunge_pulse: [f32; 3],
+    hit_gain: f32,
+    hit_decay: f32,
+}
+
+struct AnimTune {
+    hero: HeroTune,
+    wolf: WolfTune,
+    boss: BossTune,
+}
+
+fn build_tune(lib: &kengai_assets2d::anim::Library) -> AnimTune {
+    let state = |actor: &str, st: &str| -> Option<&kengai_assets2d::manifest::StateDef> {
+        lib.actor(actor)?.def.states.get(st)
+    };
+    let h_idle = state("hero", "idle").map(|s| s.motion.clone()).unwrap_or_default();
+    let h_slash = state("hero", "slash").and_then(|s| s.hold_s).unwrap_or(0.30);
+    let h_hit = state("hero", "guard_hit").and_then(|s| s.hold_s).unwrap_or(0.24);
+    let w_walk = state("werewolf", "walk").map(|s| s.motion.clone()).unwrap_or_default();
+    let w_lunge = state("werewolf", "lunge").map(|s| s.motion.clone()).unwrap_or_default();
+    let w_lunge_hold = state("werewolf", "lunge").and_then(|s| s.hold_s).unwrap_or(0.40);
+    let w_hit = state("werewolf", "hit").map(|s| s.motion.clone()).unwrap_or_default();
+    let w_death = state("werewolf", "death").map(|s| s.motion.clone()).unwrap_or_default();
+    let b_def = lib.actor("boss").map(|a| a.def.clone()).unwrap_or_default();
+    AnimTune {
+        hero: HeroTune {
+            height_m: lib.actor("hero").and_then(|a| a.def.height_m).unwrap_or(2.25),
+            bob_m: h_idle.bob_m.unwrap_or(0.02),
+            bob_hz: h_idle.bob_hz.unwrap_or(2.2),
+            hold_slash: h_slash,
+            hold_hit: h_hit,
+        },
+        wolf: WolfTune {
+            height_m: lib.actor("werewolf").and_then(|a| a.def.height_m).unwrap_or(2.65),
+            bob_m: w_walk.bob_m.unwrap_or(0.09),
+            bob_hz: w_walk.bob_hz.unwrap_or(9.0),
+            walk_fps: lib.clip("werewolf", "walk").map(|c| c.fps).unwrap_or(5.9),
+            lunge_hold: w_lunge_hold,
+            lunge_pulse: w_lunge.scale_pulse.unwrap_or([1.14, 0.90, 1.0]),
+            hit_gain: w_hit.hit_flash_gain.unwrap_or(0.22),
+            hit_decay: w_hit.decay_s.unwrap_or(0.14),
+            squash: w_death.squash.unwrap_or([1.25, 0.22, 1.0]),
+            sink_m: w_death.sink_m.unwrap_or(-0.25),
+            rotate_rad: w_death.rotate_rad.unwrap_or(0.5),
+            rotate_s: w_death.rotate_s.unwrap_or(0.38),
+        },
+        boss: BossTune {
+            height_m: b_def.height_m.unwrap_or(3.2),
+            lunge_pulse: w_lunge.scale_pulse.unwrap_or([1.14, 0.90, 1.0]),
+            hit_gain: w_hit.hit_flash_gain.unwrap_or(0.22),
+            hit_decay: w_hit.decay_s.unwrap_or(0.14),
+        },
+    }
+}
+
 struct Assets {
+    anim: kengai_assets2d::anim::Library,
+    tune: AnimTune,
     atlas: Atlas,
     fx_tex: u32,
     street: u32,
@@ -501,7 +576,7 @@ fn fx_solid(draw: &mut DrawList, tex: u32, dst: Rect, color: [f32; 4], par: [f32
 
 /// Ghoul sprite cell index (into `Assets::ghoul`: 0 walk A, 1 walk B, 2 walk C, 3 lunge,
 /// 4 attack with raised claws, 5 fallen) and alpha.
-fn ghoul_sprite(g: &Ghoul, t: f32) -> (usize, f32) {
+fn ghoul_sprite(g: &Ghoul, t: f32, lib: &kengai_assets2d::anim::Library) -> (usize, f32) {
     if !g.alive {
         let d = (t - g.dead_since).max(0.0);
         return (5, (1.0 - (d / 1.1).clamp(0.0, 1.0) * 0.45).max(0.3));
@@ -517,9 +592,15 @@ fn ghoul_sprite(g: &Ghoul, t: f32) -> (usize, f32) {
     }
     let moving = t < g.arrive;
     if moving {
-        // Manifest: walk = [idle, walk] at 5.9 fps.
-        let ph = ((t * WOLF_WALK_FPS + g.phase * 0.5).floor() as i32).rem_euclid(2) as usize;
-        return (ph, 1.0);
+        // Manifest clip "werewolf/walk" ([idle, walk], fps parsed by kengai_assets2d) sampled by the state machine.
+        if let Some(clip) = lib.clip("werewolf", "walk") {
+            let mut an = kengai_assets2d::anim::Animator::new("werewolf");
+            an.play("walk");
+            an.tick(t + g.phase * 0.5 / clip.fps, clip);
+            let f = an.frame(clip);
+            return (if f == 0 { 0 } else { 1 }, 1.0);
+        }
+        return (0, 1.0);
     }
     (0, 1.0)
 }
@@ -589,7 +670,7 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
     // ---------------- ghouls ----------------
     for gi in 0..N_GHOULS {
         let g = &st.ghouls[gi];
-        let (cell, alpha) = ghoul_sprite(g, t);
+        let (cell, alpha) = ghoul_sprite(g, t, &assets.anim);
         let (gx, gy) = (g.cur[0], g.cur[1]);
         let mut hit_age = 99.0f32;
         for h in HITS.iter() {
@@ -599,10 +680,11 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
         }
         let sz = assets.ghoul_sz[cell];
         let k = GHOUL_PX / sz[1].max(1.0);
-        let px_m = GHOUL_PX / WOLF_HEIGHT_M;
-        // Manifest: walk bob 0.09 m @ 9 Hz.
+        let wt = &assets.tune.wolf;
+        let px_m = GHOUL_PX / wt.height_m;
+        // Manifest: walk bob (m @ Hz).
         let bob = if g.alive && t < g.arrive {
-            (std::f32::consts::TAU * WOLF_BOB_HZ * t + g.phase).sin().abs() * (WOLF_BOB_M * px_m)
+            (std::f32::consts::TAU * wt.bob_hz * t + g.phase).sin().abs() * (wt.bob_m * px_m)
         } else {
             0.0
         };
@@ -612,26 +694,27 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
         let mut sy = 1.0f32;
         let mut sink = 0.0f32;
         let mut rot = 0.0f32;
-        if g.alive && hit_age < WOLF_HIT_DECAY {
-            let p = 1.0 + 0.22 * (1.0 - hit_age / WOLF_HIT_DECAY);
+        if g.alive && hit_age < wt.hit_decay {
+            let p = 1.0 + wt.hit_gain * (1.0 - hit_age / wt.hit_decay);
             sx *= p;
             sy *= p;
         }
         if g.alive && cell == 3 && g.lunge_at > 0.0 {
             let la = t - (g.lunge_at - 0.32 + 0.08);
             if la >= 0.0 {
-                let kk = 1.0 - (la / WOLF_LUNGE_HOLD).clamp(0.0, 1.0);
-                sx *= 1.0 + 0.14 * kk;
-                sy *= 1.0 - 0.10 * kk;
+                let kk = 1.0 - (la / wt.lunge_hold).clamp(0.0, 1.0);
+                let [px0, py0, target] = wt.lunge_pulse;
+                sx *= target + (px0 - target) * kk;
+                sy *= target + (py0 - target) * kk;
             }
         }
         if !g.alive {
-            let e = ((t - g.dead_since).clamp(0.0, WOLF_DEATH_S) / WOLF_DEATH_S);
+            let e = (t - g.dead_since).clamp(0.0, wt.rotate_s) / wt.rotate_s;
             let e = e * e * (3.0 - 2.0 * e);
-            sx *= 1.0 + 0.25 * e;
-            sy *= 1.0 - 0.78 * e;
-            sink = 0.25 * px_m * e;
-            rot = 0.5 * e;
+            sx *= 1.0 + (wt.squash[0] - 1.0) * e;
+            sy *= 1.0 + (wt.squash[1] - 1.0) * e;
+            sink = wt.sink_m.abs() * px_m * e;
+            rot = wt.rotate_rad * e;
         }
         let w = sz[0] * k * sx;
         let h = sz[1] * k * sy;
@@ -674,11 +757,12 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
     }
 
     // ---------------- hero ----------------
-    // Manifest: cast hold 0.36 s, slash hold 0.30 s, hit hold 0.24 s, idle bob 0.02 m @ 2.2 Hz.
-    let hero_cell = if casting { 1usize } else if t >= T_SLASH_VFX - 0.04 && t <= T_SLASH_VFX - 0.04 + HERO_HOLD_SLASH { 2 } else if t >= T_HURT && t <= T_HURT + HERO_HOLD_HIT { 3 } else { 0 };
+    // Manifest (via kengai_assets2d): slash/hit holds and idle bob.
+    let ht = &assets.tune.hero;
+    let hero_cell = if casting { 1usize } else if t >= T_SLASH_VFX - 0.04 && t <= T_SLASH_VFX - 0.04 + ht.hold_slash { 2 } else if t >= T_HURT && t <= T_HURT + ht.hold_hit { 3 } else { 0 };
     let hsz = assets.hero_sz[hero_cell];
     let hk = HERO_PX / hsz[1].max(1.0);
-    let hbob = if hero_cell == 0 { (std::f32::consts::TAU * HERO_IDLE_BOB_HZ * t).sin() * (HERO_IDLE_BOB_M * HERO_PX / HERO_HEIGHT_M) } else { 0.0 };
+    let hbob = if hero_cell == 0 { (std::f32::consts::TAU * ht.bob_hz * t).sin() * (ht.bob_m * HERO_PX / ht.height_m) } else { 0.0 };
     let hw = hsz[0] * hk;
     let hh = hsz[1] * hk;
     draw.push_texture_ex(assets.hero[hero_cell], wrect(hx - hw * 0.5, hy - hh * 0.96 - hbob, hw, hh), col(1.0, 1.0, 1.0, 1.0), [0.0, 0.0], 12.0 + hy * 0.001 + 0.0006, 0.0, false);
@@ -871,7 +955,8 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
         let hy = 452.0;
         let sz = assets.hero_sz[0];
         let k = HERO_PX / sz[1].max(1.0);
-        let hbob = (std::f32::consts::TAU * HERO_IDLE_BOB_HZ * t).sin() * (HERO_IDLE_BOB_M * HERO_PX / HERO_HEIGHT_M);
+        let ht = &assets.tune.hero;
+        let hbob = (std::f32::consts::TAU * ht.bob_hz * t).sin() * (ht.bob_m * HERO_PX / ht.height_m);
         fxa(&mut draw, fx_tex, atlas, GLOW, wrect(hx - 80.0, hy - 26.0, 160.0, 50.0), col(0.30, 0.40, 0.62, 0.26), 0.0, 6.0);
         draw.push_texture_ex(assets.hero[0], wrect(hx - sz[0] * k * 0.5, hy - sz[1] * k * 0.96 - hbob, sz[0] * k, sz[1] * k), [1.0; 4], [0.0, 0.0], 12.0 + hy * 0.001, 0.0, false);
         // orange loot beam (grows in, flickers)
@@ -914,12 +999,13 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
         // hero (lower-left, facing the beast)
         let hx = 470.0;
         let hy = 566.0;
-        let hurt = t >= T_SLAM && t <= T_SLAM + HERO_HOLD_HIT;
+        let ht = &assets.tune.hero;
+        let hurt = t >= T_SLAM && t <= T_SLAM + ht.hold_hit;
         // Guard pose (two blue blades) while facing the alpha werewolf, hit pose on the slam.
         let hero_cell = if hurt { 3usize } else { 4usize };
         let sz = assets.hero_sz[hero_cell];
         let hk = HERO_PX / sz[1].max(1.0);
-        let hbob = if hurt { 0.0 } else { (std::f32::consts::TAU * HERO_IDLE_BOB_HZ * t).sin() * (HERO_IDLE_BOB_M * HERO_PX / HERO_HEIGHT_M) };
+        let hbob = if hurt { 0.0 } else { (std::f32::consts::TAU * ht.bob_hz * t).sin() * (ht.bob_m * HERO_PX / ht.height_m) };
         let ring_w = 240.0 * (1.0 + 0.03 * (t * 6.8).sin());
         let ring_h = ring_w * 0.475;
         fxa(&mut draw, fx_tex, atlas, GLOW, wrect(hx - 110.0, hy - 34.0, 220.0, 76.0), col(0.22, 0.42, 0.90, 0.30 + 0.08 * (t * 6.3).sin()), 0.0, 4.5);
@@ -935,12 +1021,13 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
         let roar = if t >= T_ROAR && t < T_ROAR + 0.5 { (std::f32::consts::PI * (t - T_ROAR) / 0.5).sin() } else { 0.0 };
         let breathe = 1.0 + 0.015 * (t * 3.2).sin();
         let bsz = assets.boss_sz;
-        // Manifest: lunge scale pulse 1.14/0.90 -> 1.0; hit scale pulse 1.0 + 0.22*flash (decay 0.14 s).
+        // Manifest (via kengai_assets2d): lunge scale pulse and hit scale pulse + decay.
+        let bt = &assets.tune.boss;
         let flash = (if sd >= 0.0 && sd < 0.24 { 1.0 - sd / 0.24 } else { 0.0 }).max(roar * 0.85);
-        let hit_pulse = 1.0 + 0.22 * (if sd >= 0.0 && sd < 0.14 { 1.0 - sd / 0.14 } else { 0.0 });
+        let hit_pulse = 1.0 + bt.hit_gain * (if sd >= 0.0 && sd < bt.hit_decay { 1.0 - sd / bt.hit_decay } else { 0.0 });
         let bk = BOSS_PX / bsz[1].max(1.0);
-        let bkx = bk * breathe * hit_pulse * (1.0 + 0.06 * roar) * (1.0 + 0.14 * lunge);
-        let bky = bk * breathe * hit_pulse * (1.0 + 0.06 * roar) * (1.0 - 0.10 * lunge);
+        let bkx = bk * breathe * hit_pulse * (1.0 + 0.06 * roar) * (1.0 + (bt.lunge_pulse[0] - 1.0) * lunge);
+        let bky = bk * breathe * hit_pulse * (1.0 + 0.06 * roar) * (1.0 + (bt.lunge_pulse[1] - 1.0) * lunge);
         let bgy = by + lunge * 28.0;
         fx(&mut draw, fx_tex, atlas, GLOW, wrect(bx - 128.0, bgy - 36.0, 256.0, 58.0), col(0.015, 0.018, 0.03, 0.72), 11.0);
         fxa(&mut draw, fx_tex, atlas, GLOW, wrect(bx - 160.0, bgy - 44.0, 320.0, 84.0), col(1.0, 0.15, 0.07, 0.20 + 0.12 * roar + 0.04 * (t * 6.0).sin()), 0.0, 11.2);
@@ -1210,18 +1297,25 @@ fn main() {
 
     // Blender-rendered character sprites (RGBA, trimmed to content)
     let interior_data = Texture::from_image_bytes(include_bytes!("../assets/interior.png")).expect("decode interior.png");
-    let hero_idle_d = Texture::from_image_bytes(include_bytes!("../assets/hero_idle.png")).expect("decode hero_idle.png");
-    let hero_cast_d = Texture::from_image_bytes(include_bytes!("../assets/hero_cast.png")).expect("decode hero_cast.png");
-    let hero_slash_d = Texture::from_image_bytes(include_bytes!("../assets/hero_slash.png")).expect("decode hero_slash.png");
-    let hero_hurt_d = Texture::from_image_bytes(include_bytes!("../assets/hero_hurt.png")).expect("decode hero_hurt.png");
-    let hero_guard_d = Texture::from_image_bytes(include_bytes!("../assets/hero_guard.png")).expect("decode hero_guard.png");
-    let ghoul_a_d = Texture::from_image_bytes(include_bytes!("../assets/ghoul_a.png")).expect("decode ghoul_a.png");
-    let ghoul_b_d = Texture::from_image_bytes(include_bytes!("../assets/ghoul_b.png")).expect("decode ghoul_b.png");
-    let ghoul_c_d = Texture::from_image_bytes(include_bytes!("../assets/ghoul_c.png")).expect("decode ghoul_c.png");
-    let ghoul_l_d = Texture::from_image_bytes(include_bytes!("../assets/ghoul_lunge.png")).expect("decode ghoul_lunge.png");
-    let ghoul_atk_d = Texture::from_image_bytes(include_bytes!("../assets/ghoul_attack.png")).expect("decode ghoul_attack.png");
-    let ghoul_d_d = Texture::from_image_bytes(include_bytes!("../assets/ghoul_dead.png")).expect("decode ghoul_dead.png");
-    let boss_d = Texture::from_image_bytes(include_bytes!("../assets/boss.png")).expect("decode boss.png");
+    // Character sprites are decoded by the engine loader `kengai_assets2d::image_io` (PNG/WebP/... -> RGBA8)
+    // and uploaded to renderer_2d through `Texture::from_rgba`.
+    let sprite = |bytes: &[u8], what: &str| -> Texture {
+        let img = kengai_assets2d::image_io::decode(bytes).unwrap_or_else(|e| panic!("decode {what}: {e}"));
+        kengai_assets2d::image_io::validate(&img).unwrap_or_else(|e| panic!("{what}: {e}"));
+        Texture::from_rgba(img.width, img.height, img.rgba).unwrap_or_else(|e| panic!("{what}: {e}"))
+    };
+    let hero_idle_d = sprite(include_bytes!("../assets/hero_idle.png"), "hero_idle.png");
+    let hero_cast_d = sprite(include_bytes!("../assets/hero_cast.png"), "hero_cast.png");
+    let hero_slash_d = sprite(include_bytes!("../assets/hero_slash.png"), "hero_slash.png");
+    let hero_hurt_d = sprite(include_bytes!("../assets/hero_hurt.png"), "hero_hurt.png");
+    let hero_guard_d = sprite(include_bytes!("../assets/hero_guard.png"), "hero_guard.png");
+    let ghoul_a_d = sprite(include_bytes!("../assets/ghoul_a.png"), "ghoul_a.png");
+    let ghoul_b_d = sprite(include_bytes!("../assets/ghoul_b.png"), "ghoul_b.png");
+    let ghoul_c_d = sprite(include_bytes!("../assets/ghoul_c.png"), "ghoul_c.png");
+    let ghoul_l_d = sprite(include_bytes!("../assets/ghoul_lunge.png"), "ghoul_lunge.png");
+    let ghoul_atk_d = sprite(include_bytes!("../assets/ghoul_attack.png"), "ghoul_attack.png");
+    let ghoul_d_d = sprite(include_bytes!("../assets/ghoul_dead.png"), "ghoul_dead.png");
+    let boss_d = sprite(include_bytes!("../assets/boss.png"), "boss.png");
     let label_loot_d = Texture::from_image_bytes(include_bytes!("../assets/label_loot.png")).expect("decode label_loot.png");
     let boss_name_d = Texture::from_image_bytes(include_bytes!("../assets/boss_name.png")).expect("decode boss_name.png");
     let panel_d = Texture::from_image_bytes(include_bytes!("../assets/panel_inventory.png")).expect("decode panel_inventory.png");
@@ -1255,14 +1349,34 @@ fn main() {
     let label_loot = r.create_texture(&label_loot_d);
     let boss_name = r.create_texture(&boss_name_d);
     let panel = r.create_texture(&panel_d);
-    assert!(ANIM_MANIFEST.contains("\"werewolf\"") && ANIM_MANIFEST.contains("\"hero\"") && ANIM_MANIFEST.contains("alpha_boss_cut.png"), "anim_manifest.json: unexpected content");
-    println!("[hello_nightwatch] anim_manifest.json: {} bytes (AI pose pack: hero idle/cast/slash/hit/guard, werewolf idle/walk/lunge/dead, alpha boss)", ANIM_MANIFEST.len());
+    // Animation manifest parsed by the engine crate `kengai_assets2d` (states, textures, fps, hold_s, motion).
+    let manifest = kengai_assets2d::manifest::parse_manifest(ANIM_MANIFEST).expect("anim_manifest.json");
+    let anim_lib = kengai_assets2d::anim::Library::from_manifest(&manifest);
+    let tune = build_tune(&anim_lib);
+    for need in ["hero", "werewolf", "boss"] {
+        assert!(anim_lib.actor(need).is_some(), "anim_manifest.json: actor `{need}` missing");
+    }
+    println!(
+        "[hello_nightwatch] anim_manifest.json: {} bytes, {} actors [{}], {} notes",
+        ANIM_MANIFEST.len(),
+        anim_lib.actors.len(),
+        anim_lib.summary(),
+        manifest.notes.len()
+    );
+    println!(
+        "[hello_nightwatch] manifest tuning: hero h={}m bob={}m@{}Hz slash={}s hit={}s | wolf h={}m bob={}m@{}Hz walk={}fps lunge={}s pulse={:?} hit=+{}*flash/{}s squash={:?} sink={}m rot={}rad/{}s | boss h={}m pulse={:?} hit=+{}*flash/{}s",
+        tune.hero.height_m, tune.hero.bob_m, tune.hero.bob_hz, tune.hero.hold_slash, tune.hero.hold_hit,
+        tune.wolf.height_m, tune.wolf.bob_m, tune.wolf.bob_hz, tune.wolf.walk_fps, tune.wolf.lunge_hold,
+        tune.wolf.lunge_pulse, tune.wolf.hit_gain, tune.wolf.hit_decay, tune.wolf.squash, tune.wolf.sink_m,
+        tune.wolf.rotate_rad, tune.wolf.rotate_s,
+        tune.boss.height_m, tune.boss.lunge_pulse, tune.boss.hit_gain, tune.boss.hit_decay
+    );
     println!(
         "[hello_nightwatch] sprites: hero idle {:.0}x{:.0} cast {:.0}x{:.0} slash {:.0}x{:.0} hurt {:.0}x{:.0} guard {:.0}x{:.0}; wolf idle {:.0}x{:.0} walk {:.0}x{:.0} lunge {:.0}x{:.0} dead {:.0}x{:.0}; boss {:.0}x{:.0}",
         hero_sz[0][0], hero_sz[0][1], hero_sz[1][0], hero_sz[1][1], hero_sz[2][0], hero_sz[2][1], hero_sz[3][0], hero_sz[3][1], hero_sz[4][0], hero_sz[4][1],
         ghoul_sz[0][0], ghoul_sz[0][1], ghoul_sz[1][0], ghoul_sz[1][1], ghoul_sz[3][0], ghoul_sz[3][1], ghoul_sz[5][0], ghoul_sz[5][1], boss_sz[0], boss_sz[1]
     );
-    let assets = Assets { atlas, fx_tex, street, interior, hud, hud_fill, cast, solid, hero, hero_sz, ghoul, ghoul_sz, boss, boss_sz, label_loot, boss_name, panel };
+    let assets = Assets { anim: anim_lib, tune, atlas, fx_tex, street, interior, hud, hud_fill, cast, solid, hero, hero_sz, ghoul, ghoul_sz, boss, boss_sz, label_loot, boss_name, panel };
 
     let mut st = State::new();
     let mut rng = Rng(0x4E49_4748);

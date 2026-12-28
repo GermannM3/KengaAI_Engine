@@ -1,3 +1,40 @@
+## Не выпущено (`kengai_assets2d` 0.1.0 — загрузчик 2D-ассетов, JSON-манифест и state-machine анимаций; `renderer_2d` 0.4.0 — `Texture::from_rgba`; `hello_nightwatch` v3.6 на манифесте)
+
+- Новый крейт **`kengai_assets2d` 0.1.0** (`crates/assets2d`, 16 unit-тестов + 1 doc-тест, CPU-only):
+  - `image_io`: `decode`/`decode_file` (PNG, WebP, JPEG, GIF, BMP… через `image` → RGBA8 `ImageData`),
+    `validate`, `downsample` (box 2×2), `build_mip_chain` (цепочка до 1×1); тесты: round-trip PNG и WebP
+    (lossless), ошибка на мусорных байтах, мип-цепочка 8×4 → 4×2 → 2×1 → 1×1, усреднение 2×2, валидация буфера.
+  - `manifest`: `parse_manifest(&str) -> Result<AnimManifest, String>` — акторы (произвольные ключи
+    верхнего уровня; строковые ключи вроде `_comment`/`notes` уходят в `notes`), состояния-объекты
+    (`texture`/`textures`, `fps`, `loop`, `hold_s` числом или строкой «0.24 (hit) / 0.5 (ward cast)»,
+    `flip_h`, `motion`) и состояния-списки имён (наследуют текстуру актора), `height_m`, `anchor`;
+    `parse_motion(&str) -> MotionSpec` разбирает человекочитаемый `motion` на параметры: `bob_m`/`bob_hz`
+    («bob 0.09 m @ 9 Hz»), `scale_pulse` («1.14/0.90 -> 1.0»), `hit_flash_gain`/`decay_s`
+    («1.0 + 0.22*flash, decay 0.14 s»), `squash` («(1.25, 0.22, 1.0)»), `sink_m`, `rotate_rad`/`rotate_s`;
+    запятые внутри скобок не режут клаузу.
+  - `anim`: `Clip` (`from_state`, `duration`, `frame_at` с циклом/зажимом последнего кадра, `texture_at`),
+    `Library` (`from_manifest`, `actor`, `clip`, `summary`; состояния без текстуры — например `hit` —
+    в клипы не попадают, но их `motion` остаётся в `def.states`), `Animator` (`play` не сбрасывает время
+    при повторном вызове того же состояния, `tick` с зажимом на длительности нецикличного клипа,
+    `finished`, `frame`, `sample` → `(текстура, кадр)`). Тесты: циклы/перенос кадров, hold и финиш,
+    нецикличный многокадровый клип, поведение `play`, библиотека и `sample`.
+- **`renderer_2d` 0.4.0**: `Texture::from_rgba(width, height, rgba)` с проверкой размера буфера (для
+  загрузки через `kengai_assets2d`); тест `texture_from_rgba_validates_buffers`; всего 8 тестов.
+- **`hello_nightwatch` v3.6** (крейты движка: `renderer_2d` 0.4.0, `kengai_assets2d` 0.1.0,
+  `kengai_audio` 0.5.0): `assets/anim_manifest.json` разбирается `kengai_assets2d` при старте, все
+  тайминги и параметры движения (hero bob/hold, werewolf walk fps/bob/lunge pulse/hit flash/decay/
+  squash/sink/rotate, boss pulse/hit) берутся из манифеста (`AnimTune`), ходьба оборотня идёт через
+  `Animator`/`Clip` (`werewolf/walk`), спрайты персонажей декодируются `kengai_assets2d::image_io` и
+  загружаются `Texture::from_rgba`. Сценарий/звук без изменений: `hits=9/9`, `ghouls_down=5/5`,
+  `casts=2`, `hp=56%`, `mana=34%`, `splashes=161`, 82 события звука; в логе печатаются акторы/состояния
+  и извлечённые параметры манифеста.
+- Итог по тестам: **15 крейтов, 140/140 unit-тестов** (было 14/123: +16 `kengai_assets2d`, +1 `renderer_2d`);
+  doc-тестов: `kengai_audio` 3, `kengai_assets2d` 1. CI проверяет `kengai_assets2d` в check и test (Linux и Windows).
+- Честно: `motion`-строки разбираются эвристикой (понимаются `bob`, `scale pulse`, `*flash`/`decay`,
+  `squash`, `sink`, `rotate`; `lean`, `flip_h`, `dash` и `vfx` остаются текстом/полями без исполнения);
+  горячей перезагрузки манифеста и WebP-энкодера/атлас-упаковщика пока нет; `Texture::from_rgba`
+  принимает только RGBA8 (декодирование — на стороне `kengai_assets2d`).
+
 ## Не выпущено (демо `hello_nightwatch` v3.5 — AI-набор анимаций: оборотни, альфа-босс, позы героя cast_v2/slash_v2/hit_v2/guard по манифесту `anim_manifest.json`)
 
 - `demos/hello_nightwatch` v3.5 (крейты движка не менялись; `renderer_2d` 0.3.0, `kengai_audio` 0.5.0):

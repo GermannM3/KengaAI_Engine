@@ -141,6 +141,21 @@ impl Texture {
         Self::from_image_bytes(&bytes)
     }
 
+    /// Upload-ready texture from raw RGBA8 pixels (e.g. decoded by `kengai_assets2d::image_io`).
+    pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, String> {
+        let need = width as usize * height as usize * 4;
+        if width == 0 || height == 0 || rgba.len() != need {
+            return Err(format!(
+                "texture: {}x{} needs {} RGBA bytes, got {}",
+                width,
+                height,
+                need,
+                rgba.len()
+            ));
+        }
+        Ok(Self { width, height, rgba })
+    }
+
     /// Solid RGBA colour texture.
     pub fn solid(width: u32, height: u32, color: [u8; 4]) -> Self {
         let mut rgba = Vec::with_capacity((width * height * 4) as usize);
@@ -1842,5 +1857,14 @@ mod tests {
         let m = aces_tonemap(0.18);
         assert!(m > 0.1 && m < 0.5, "aces(0.18) = {m}");
         assert!(aces_tonemap(2.0) > 0.8 && aces_tonemap(2.0) <= 1.0);
+    }
+
+    #[test]
+    fn texture_from_rgba_validates_buffers() {
+        let t = Texture::from_rgba(2, 2, vec![255; 16]).expect("2x2 rgba");
+        assert_eq!((t.width, t.height), (2, 2));
+        assert_eq!(t.rgba.len(), 16);
+        assert!(Texture::from_rgba(2, 2, vec![0; 15]).is_err());
+        assert!(Texture::from_rgba(0, 2, Vec::new()).is_err());
     }
 }

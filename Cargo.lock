@@ -2131,6 +2131,7 @@ dependencies = [
 name = "hello_nightwatch"
 version = "0.1.0"
 dependencies = [
+ "kengai_assets2d",
  "kengai_audio",
  "renderer_2d",
 ]
@@ -2583,6 +2584,15 @@ dependencies = [
  "serde_json",
  "tao",
  "wry",
+]
+
+[[package]]
+name = "kengai_assets2d"
+version = "0.1.0"
+dependencies = [
+ "image 0.24.9",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4272,7 +4282,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "renderer_2d"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "image 0.24.9",

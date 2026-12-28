@@ -1,0 +1,12 @@
+[package]
+name = "kengai_assets2d"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "2D asset pipeline for KengaAI Engine: PNG/WebP image loader with mip chain, JSON animation manifest (states, fps, hold_s, motion) and a 2D animation state machine"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
