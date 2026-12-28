@@ -1,3 +1,44 @@
+## Не выпущено (`kengai_shell` 0.1.0 — окно winit + wgpu surface, ввод и блит кадра; `hello_nightwatch` v3.7 с `--play`)
+
+- Новый крейт **`kengai_shell` 0.1.0** (`crates/shell`, 9 unit-тестов + 1 doc-тест; P0-1):
+  - `run(ShellConfig, Box<dyn FrameSource>) -> Result<(), String>`: окно winit 0.30 (1280×720 по
+    умолчанию, минимальный размер 800×450), wgpu-surface с выбором sRGB-формата, `AutoVsync`
+    (`vsync = false` → `AutoNoVsync`), `Resized` → переконфигурация surface, `F11` — переключение
+    borderless-fullscreen, `Esc` — закрыть окно (`exit_on_escape`), `CloseRequested`, `max_frames`
+    для автотестов/бенчмарка, `print_stats`.
+  - `FrameSource`: `update(dt, &mut InputState) -> Option<Vec<u32>>` (кадр 1280×720 ARGB, блит на
+    surface через `renderer_gpu::UiBlit` с letterbox/pillarbox; `fit_rect` — та же математика
+    отдельной функцией), `on_resize`, `shutdown`.
+  - `InputState` + `Key` (`input.rs`): клавиши A–Z, Num0–9, стрелки, Enter/Escape/Space/Tab/Backspace,
+    Shift/Ctrl/Alt, F1–F12; `is_held`/`was_pressed`/`was_released`, `held_keys`/`pressed_keys`,
+    `key_down(k, repeat)` (авто-повтор не плодит фронт), `key_up`, `clear_held` (потеря фокуса),
+    `reset`, `end_frame` (сбрасывает фронты, `mouse_delta`, `wheel`, `text`); мышь (позиция в
+    физических пикселях, дельта, ЛКМ/ПКМ, колесо), текст; `map_key(KeyCode) -> Option<Key>`.
+  - `FpsCounter` (`fps.rs`): окно усреднения 1 с (`FpsReport { fps, worst_dt, frames, total_frames }`),
+    `fps()`, `average_fps()`, эпсилон на f32-округление (60 кадров по 1/60 с закрывают окно 1.0 с);
+    титул окна обновляется 4 раза в секунду: `<title> — 60 FPS · кадр 1234`; строка
+    `[kengai_shell] frame N · 59.9 FPS · worst 16.7 ms` — раз в окно; при закрытии — итог
+    `[kengai_shell] closed: N frames in T s, average F FPS`.
+  - Тесты: маппинг клавиш, фронты/held/авто-повтор/фокус/сброс дельт, FPS-окно 60 FPS и 30 FPS с
+    одним «рывком» 0.1 с, клампы дельты, `fit_rect` (16:9, letterbox, pillarbox, вырожденные размеры),
+    конфиг по умолчанию.
+- **`hello_nightwatch` v3.7**: `--play` — окно 1280×720 (`kengai_shell`), 60 Гц скрипт-срез
+  проигрывается в реальном времени и зацикливается (улица → интерьер → босс), `WASD`/стрелки двигают
+  героя поверх скриптового движения (демонстрация `RawInput`), `Space` — пауза, `R` — рестарт,
+  `F11` — фуллскрин, `Esc` — выход; в титуле FPS и счётчик кадров; `--play --frames N` закрывает окно
+  через N кадров (автотест). Для этого `render_frame` разделён на `render_pixels` (Vec<u32> для окна)
+  и `render_frame` (PPM для headless-режима), загрузка сцены вынесена в `load_renderer()`.
+  Проверено локально: окно 1280×720 `Bgra8UnormSrgb`, `AutoVsync`, 75.0–75.6 FPS на 75-Гц мониторе,
+  `--play --frames 200` — 200 кадров за 2.7 с (75.2 FPS), `Esc` закрывает окно (180 кадров, exit 0);
+  headless-сценарий без изменений (`hits=9/9`, `ghouls_down=5/5`, `hp=56%`, 82 события звука).
+- Итог по тестам: **16 крейтов, 152/152 unit-теста** (было 15/143: +9 `kengai_shell`); doc-тесты:
+  `kengai_audio` 3, `kengai_assets2d` 1, `kengai_shell` 1. CI проверяет `kengai_shell` в check и test.
+- Честно: блит принимает кадр 1280×720 (ARGB `u32`, размер зашит в `UiBlit`), произвольные разрешения
+  кадра — позже; окно shell и `renderer_2d` используют два разных wgpu-устройства (кадр передаётся
+  через CPU-буфер `Vec<u32>`), общий device/прямой GPU-блит — оптимизация следующего шага; `--play`
+  пока листает скриптовый таймлайн с ручным смещением героя, полноценного игрового состояния и ИИ
+  (P0-2) нет; звук в `--play` не проигрывается (P0-3).
+
 ## Не выпущено (`kengai_assets2d` 0.1.0 — загрузчик 2D-ассетов, JSON-манифест и state-machine анимаций; `renderer_2d` 0.4.0 — `Texture::from_rgba`; `hello_nightwatch` v3.6 на манифесте)
 
 - Новый крейт **`kengai_assets2d` 0.1.0** (`crates/assets2d`, 16 unit-тестов + 1 doc-тест, CPU-only):

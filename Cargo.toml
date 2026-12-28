@@ -20,6 +20,7 @@ members = [
     "crates/water",
     "crates/renderer_2d",
     "crates/assets2d",
+    "crates/shell",
     "crates/physics2d",
     "crates/sprite",
     "crates/audio",
@@ -60,6 +61,7 @@ kengai_physics2d = { version = "0.1.0", path = "crates/physics2d" }
 kengai_sprite = { version = "0.1.0", path = "crates/sprite" }
 kengai_audio = { version = "0.5.0", path = "crates/audio" }
 kengai_assets2d = { version = "0.1.0", path = "crates/assets2d" }
+kengai_shell = { version = "0.1.0", path = "crates/shell" }
 kengai_runtime = { version = "0.1.0", path = "crates/runtime" }
 renderer_wgpu = { version = "0.1.0", path = "crates/renderer_wgpu" }
 renderer_gpu = { version = "0.1.0", path = "crates/renderer_gpu" }

@@ -28,6 +28,9 @@
 //! 6 s stereo soundscape offline through `kengai_audio` and writes PCM16 WAV.
 //!
 //! Run: `cargo run --release -p hello_nightwatch --offline -- hello_nightwatch.ppm`
+//! Windowed playback (P0-1 `kengai_shell`): `cargo run --release -p hello_nightwatch --offline -- --play`
+//! opens a 1280x720 window (vsync, 60 FPS, FPS + frame counter in the title), loops the three-scene
+//! slice in real time; WASD/arrows move the hunter, Space pauses, R restarts, F11 fullscreen, Esc closes.
 
 use kengai_audio::{bandpass, delay, encode_wav_pcm16, highpass, lowpass, noise_burst, reverb, tone, AudioMixer, PlayParams, Wave};
 use renderer_2d::{Atlas, Camera2D, Config2D, DrawList, FilterMode, Rect, Renderer2D, Texture};
@@ -605,7 +608,7 @@ fn ghoul_sprite(g: &Ghoul, t: f32, lib: &kengai_assets2d::anim::Library) -> (usi
     (0, 1.0)
 }
 
-fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str) -> Result<(), String> {
+fn render_pixels(r: &mut Renderer2D, assets: &Assets, st: &State) -> Result<Vec<u32>, String> {
     let mut draw = DrawList::new();
     let t = st.t;
     let atlas = &assets.atlas;
@@ -1131,7 +1134,12 @@ fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str)
     };
     let cam = Camera2D::new([0.0, 0.0], 1.0);
     let px = r.render(&draw, &cam, &cfg)?;
-    write_ppm(out_path, px, cfg.output_size[0], cfg.output_size[1])
+    Ok(px.to_vec())
+}
+
+fn render_frame(r: &mut Renderer2D, assets: &Assets, st: &State, out_path: &str) -> Result<(), String> {
+    let px = render_pixels(r, assets, st)?;
+    write_ppm(out_path, &px, 1280, 720)
 }
 
 // ===================================================================== audio
@@ -1278,12 +1286,7 @@ fn render_soundscape(path: &str) -> Result<(usize, f32, f32, usize), String> {
     Ok((wav.len(), peak, rms, ev.len()))
 }
 
-fn main() {
-    #![allow(unused_assignments)]
-    let out_path = std::env::args().nth(1).unwrap_or_else(|| "hello_nightwatch.ppm".to_string());
-    let shots_dir = std::env::var("HELLO_NIGHTWATCH_SHOTS").ok();
-    let audio_path = std::env::var("HELLO_NIGHTWATCH_AUDIO").ok();
-
+fn load_renderer() -> (Renderer2D, Assets) {
     let atlas = Atlas::from_grid_png(include_bytes!("../assets/fx.png"), 256, 256).expect("decode fx.png");
     assert_eq!(atlas.tile_count(), FX_CELLS, "fx atlas must have 16 cells");
     let street_data = Texture::from_image_bytes(include_bytes!("../assets/street.png")).expect("decode street.png");
@@ -1377,6 +1380,143 @@ fn main() {
         ghoul_sz[0][0], ghoul_sz[0][1], ghoul_sz[1][0], ghoul_sz[1][1], ghoul_sz[3][0], ghoul_sz[3][1], ghoul_sz[5][0], ghoul_sz[5][1], boss_sz[0], boss_sz[1]
     );
     let assets = Assets { anim: anim_lib, tune, atlas, fx_tex, street, interior, hud, hud_fill, cast, solid, hero, hero_sz, ghoul, ghoul_sz, boss, boss_sz, label_loot, boss_name, panel };
+    (r, assets)
+}
+
+struct PlaySource {
+    r: Renderer2D,
+    assets: Assets,
+    st: State,
+    rng: Rng,
+    steps: u32,
+    acc: f32,
+    paused: bool,
+    hero_off: [f32; 2],
+    base_hero: [f32; 2],
+    frames: u64,
+}
+
+impl PlaySource {
+    fn reset_script(&mut self) {
+        self.st = State::new();
+        self.rng = Rng(0x4E49_4748);
+        self.steps = 0;
+        self.acc = 0.0;
+        self.base_hero = HERO_HOME;
+    }
+}
+
+impl kengai_shell::FrameSource for PlaySource {
+    fn update(&mut self, dt: f32, input: &mut kengai_shell::InputState) -> Option<Vec<u32>> {
+        use kengai_shell::Key;
+        if input.was_pressed(Key::Space) {
+            self.paused = !self.paused;
+        }
+        if input.was_pressed(Key::R) {
+            self.reset_script();
+            self.hero_off = [0.0, 0.0];
+            self.paused = false;
+        }
+        if !self.paused {
+            // RawInput preview: WASD / arrows shift the hunter on top of the scripted motion.
+            let mut mv = [0.0f32, 0.0f32];
+            if input.is_held(Key::A) || input.is_held(Key::Left) {
+                mv[0] -= 1.0;
+            }
+            if input.is_held(Key::D) || input.is_held(Key::Right) {
+                mv[0] += 1.0;
+            }
+            if input.is_held(Key::W) || input.is_held(Key::Up) {
+                mv[1] -= 1.0;
+            }
+            if input.is_held(Key::S) || input.is_held(Key::Down) {
+                mv[1] += 1.0;
+            }
+            self.hero_off[0] = (self.hero_off[0] + mv[0] * 150.0 * dt).clamp(-420.0, 420.0);
+            self.hero_off[1] = (self.hero_off[1] + mv[1] * 110.0 * dt).clamp(-180.0, 180.0);
+            self.acc += dt.min(0.1);
+            while self.acc >= DT {
+                self.st.t = self.steps as f32 * DT;
+                self.st.step(&mut self.rng);
+                self.steps += 1;
+                self.acc -= DT;
+                if self.st.t >= T_END {
+                    // Loop the 9.6 s slice: street -> interior -> boss -> street.
+                    self.reset_script();
+                    break;
+                }
+            }
+            self.base_hero = self.st.hero;
+        }
+        self.st.hero = [
+            (self.base_hero[0] + self.hero_off[0]).clamp(70.0, VW - 60.0),
+            (self.base_hero[1] + self.hero_off[1]).clamp(210.0, VH - 80.0),
+        ];
+        self.frames += 1;
+        match render_pixels(&mut self.r, &self.assets, &self.st) {
+            Ok(px) => Some(px),
+            Err(e) => {
+                eprintln!("[hello_nightwatch] play render error: {e}");
+                None
+            }
+        }
+    }
+
+    fn shutdown(&mut self) {
+        println!(
+            "[hello_nightwatch] play stopped: {} frames, hero offset ({:.0}, {:.0})",
+            self.frames, self.hero_off[0], self.hero_off[1]
+        );
+    }
+}
+
+/// Windowed real-time playback of the slice (`--play`): `kengai_shell` window +
+/// `renderer_2d` frames; the 60 Hz script loops, WASD/arrows move the hunter.
+fn run_play() -> Result<(), String> {
+    // Optional `--frames N` (with `--play`) closes the window after N frames (autotest/benchmark).
+    let args: Vec<String> = std::env::args().collect();
+    let max_frames = args
+        .iter()
+        .position(|a| a == "--frames")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse::<u64>().ok());
+    let (r, assets) = load_renderer();
+    let mut src = PlaySource {
+        r,
+        assets,
+        st: State::new(),
+        rng: Rng(0x4E49_4748),
+        steps: 0,
+        acc: 0.0,
+        paused: false,
+        hero_off: [0.0, 0.0],
+        base_hero: HERO_HOME,
+        frames: 0,
+    };
+    src.st.step(&mut src.rng);
+    src.base_hero = src.st.hero;
+    let cfg = kengai_shell::ShellConfig {
+        title: "Hello Nightwatch — play · WASD/стрелки — герой · Space — пауза · R — рестарт · F11 — фуллскрин · Esc — выход".to_string(),
+        max_frames,
+        ..Default::default()
+    };
+    kengai_shell::run(cfg, Box::new(src))
+}
+
+fn main() {
+    #![allow(unused_assignments)]
+    if std::env::args().any(|a| a == "--play") {
+        if let Err(e) = run_play() {
+            eprintln!("[hello_nightwatch] play failed: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let out_path = std::env::args().nth(1).unwrap_or_else(|| "hello_nightwatch.ppm".to_string());
+    let shots_dir = std::env::var("HELLO_NIGHTWATCH_SHOTS").ok();
+    let audio_path = std::env::var("HELLO_NIGHTWATCH_AUDIO").ok();
+
+    let (mut r, assets) = load_renderer();
 
     let mut st = State::new();
     let mut rng = Rng(0x4E49_4748);

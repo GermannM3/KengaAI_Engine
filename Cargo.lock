@@ -2133,6 +2133,7 @@ version = "0.1.0"
 dependencies = [
  "kengai_assets2d",
  "kengai_audio",
+ "kengai_shell",
  "renderer_2d",
 ]
 
@@ -2625,6 +2626,16 @@ version = "0.1.0"
 [[package]]
 name = "kengai_runtime"
 version = "0.1.0"
+
+[[package]]
+name = "kengai_shell"
+version = "0.1.0"
+dependencies = [
+ "pollster",
+ "renderer_gpu",
+ "wgpu",
+ "winit",
+]
 
 [[package]]
 name = "kengai_sprite"

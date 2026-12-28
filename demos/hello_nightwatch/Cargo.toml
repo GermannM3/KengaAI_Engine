@@ -9,3 +9,4 @@ description = "KengaAI Engine night-patrol ARPG slice: renderer_2d + kengai_audi
 renderer_2d.workspace = true
 kengai_audio.workspace = true
 kengai_assets2d.workspace = true
+kengai_shell.workspace = true

@@ -677,3 +677,46 @@ match hot.reload_if_changed() {
   при ошибке чтения/парсинга прежние `manifest()`/`library()` сохраняются.
 - `Clip::events_between(prev_time, new_time)` возвращает имена событий, пересечённых при
   продвижении времени (для цикличных клипов с заворотом); полезно для звука/урона на кадре.
+
+## 21. Окно, ввод и блит 2D-кадра (`kengai_shell` 0.1.0)
+
+`kengai_shell` открывает окно winit 0.30 с wgpu-surface, собирает `InputState` и показывает кадр
+1280×720 ARGB, который возвращает ваш `FrameSource` (хост рисует его через `renderer_2d` или свой код).
+
+```rust
+use kengai_shell::{run, FrameSource, InputState, Key, ShellConfig};
+
+struct Game { x: f32 }
+
+impl FrameSource for Game {
+    fn update(&mut self, dt: f32, input: &mut InputState) -> Option<Vec<u32>> {
+        if input.is_held(Key::D) || input.is_held(Key::Right) { self.x += 150.0 * dt; }
+        if input.is_held(Key::A) || input.is_held(Key::Left)  { self.x -= 150.0 * dt; }
+        if input.was_pressed(Key::Space) { /* пауза */ }
+        // здесь: draw.push_* + renderer_2d::Renderer2D::render(&draw, &cam, &cfg) -> &[u32]
+        Some(vec![0xFF10_1828; 1280 * 720])
+    }
+    fn shutdown(&mut self) { println!("offset x = {}", self.x); }
+}
+
+let cfg = ShellConfig {
+    title: "My Kenga Game".into(),
+    ..Default::default() // 1280×720, vsync, Esc закрывает, F11 — фуллскрин
+};
+run(cfg, Box::new(Game { x: 0.0 })).expect("window");
+```
+
+- `ShellConfig`: `title`, `width/height` (окно, по умолчанию 1280×720), `min_width/min_height`,
+  `vsync`, `fullscreen` (borderless), `exit_on_escape`, `max_frames: Option<u64>` (автотест/бенчмарк),
+  `print_stats`.
+- `InputState`: `is_held(k)`, `was_pressed(k)` (без авто-повтора), `was_released(k)`,
+  `held_keys()`/`pressed_keys()`, `mouse` (физ. пиксели), `mouse_delta`, `wheel`, `mouse_left/right`,
+  `text` (набранные символы); фронты чистятся после `update`. Клавиши — `kengai_shell::Key`
+  (A–Z, Num0–9, стрелки, Enter/Escape/Space/Tab/Backspace, Shift/Ctrl/Alt, F1–F12).
+- Титул окна обновляется 4 раза в секунду: `<title> — 60 FPS · кадр 1234`; раз в секунду в stdout:
+  `[kengai_shell] frame N · 59.9 FPS · worst 16.7 ms`; при выходе: `closed: N frames in T s, average F FPS`.
+- `fit_rect(src_w, src_h, dst_w, dst_h)` — та же letterbox-математика, что у блита, если хотите
+  рисовать оверлеи в координатах кадра.
+- Ограничения: кадр — 1280×720 ARGB (`UiBlit`), размер зашит; shell и `renderer_2d` используют разные
+  wgpu-устройства, кадр передаётся через `Vec<u32>` (CPU); `FrameSource::update` вызывается из
+  `about_to_wait` с `ControlFlow::Poll`, `dt` ограничен 0.1 с.
