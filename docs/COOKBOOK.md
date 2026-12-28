@@ -647,3 +647,33 @@ let _tex = renderer_2d::Texture::from_rgba(img.width, img.height, img.rgba).unwr
   `Animator::tick` зажимает время на `duration()` (`hold_s` или `кадры / fps`).
 - Тесты: `cargo test -p kengai_assets2d --offline` — 16 unit-тестов + 1 doc-тест (PNG/WebP round-trip,
   мип-цепочка, парсинг манифеста и motion-строк, кадры/перенос/hold/финиш/`play`/`sample`).
+
+### Метаданные спрайтов и горячая перезагрузка манифеста
+
+```rust
+use kengai_assets2d::hotreload::HotManifest;
+
+// В состоянии манифеста можно задать сетку/якорь/хитбокс/события кадров:
+// "slash": {"texture":"slash.png","frame_w":64,"frame_h":64,"anchor":[0.5,1.0],
+//           "hitbox":[0.1,0.2,0.8,0.8],"hold_s":0.30,
+//           "events":[{"frame":0,"name":"swing"},{"frame":2,"name":"hit"}]}
+let mut hot = HotManifest::load("assets/anim_manifest.json")?;
+let slash = hot.library().clip("hero", "slash").unwrap();
+let _size = slash.frame_size;      // Some([64, 64])
+let _anchor = slash.anchor;        // Some([0.5, 1.0])
+let _hit = slash.hitbox;           // Some([0.1, 0.2, 0.8, 0.8])
+let _events = slash.events_for_frame(0);          // ["swing"]
+let _crossed = slash.events_between(0.0, 0.25);   // события, пересечённые за шаг
+
+// Раз в кадр (или при получении фокуса окном): перечитать файл, если он изменился.
+match hot.reload_if_changed() {
+    Ok(true) => { /* манифест и библиотека обновлены */ }
+    Ok(false) => {}
+    Err(e) => eprintln!("манифест не перечитан (оставлен прежний): {e}"),
+}
+```
+
+- `HotManifest` сравнивает содержимое файла по FNV-1a хешу (не зависит от гранулярности mtime);
+  при ошибке чтения/парсинга прежние `manifest()`/`library()` сохраняются.
+- `Clip::events_between(prev_time, new_time)` возвращает имена событий, пересечённых при
+  продвижении времени (для цикличных клипов с заворотом); полезно для звука/урона на кадре.

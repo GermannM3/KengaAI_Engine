@@ -151,6 +151,13 @@ pub fn parse_motion(raw: &str) -> MotionSpec {
     m
 }
 
+/// A named event fired on a given frame (e.g. frame 2 -> "hit").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct FrameEvent {
+    pub frame: u32,
+    pub name: String,
+}
+
 /// One animation state of an actor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct StateDef {
@@ -170,6 +177,63 @@ pub struct StateDef {
     pub motion: MotionSpec,
     /// Original `flip_h` condition text (`"facing.x < -0.05"`, `"moving left"`).
     pub flip_h: Option<String>,
+    /// Optional sprite-sheet frame width in pixels (for grid sheets).
+    pub frame_w: Option<u32>,
+    /// Optional sprite-sheet frame height in pixels.
+    pub frame_h: Option<u32>,
+    /// Optional anchor in normalized sprite coordinates `[x, y]` (e.g. `[0.5, 1.0]` = bottom-center).
+    pub anchor: Option<[f32; 2]>,
+    /// Optional hitbox `[x, y, w, h]` in normalized sprite coordinates.
+    pub hitbox: Option<[f32; 4]>,
+    /// Frame events: `[{"frame": 2, "name": "hit"}]` or `{"2": "hit"}`.
+    pub events: Vec<FrameEvent>,
+}
+
+fn parse_events(v: &Value) -> Vec<FrameEvent> {
+    let mut out = Vec::new();
+    match v {
+        Value::Array(arr) => {
+            for item in arr {
+                if let Some(obj) = item.as_object() {
+                    let frame = obj.get("frame").and_then(|f| f.as_u64()).unwrap_or(0) as u32;
+                    if let Some(name) = obj.get("name").and_then(|n| n.as_str()) {
+                        out.push(FrameEvent { frame, name: name.to_string() });
+                    }
+                }
+            }
+        }
+        Value::Object(map) => {
+            for (k, nv) in map {
+                if let (Ok(frame), Some(name)) = (k.parse::<u32>(), nv.as_str()) {
+                    out.push(FrameEvent { frame, name: name.to_string() });
+                }
+            }
+        }
+        _ => {}
+    }
+    out.sort_by_key(|e| e.frame);
+    out
+}
+
+fn parse_f32_pair(v: &Value) -> Option<[f32; 2]> {
+    let a = v.as_array()?;
+    if a.len() < 2 {
+        return None;
+    }
+    Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32])
+}
+
+fn parse_f32_quad(v: &Value) -> Option<[f32; 4]> {
+    let a = v.as_array()?;
+    if a.len() < 4 {
+        return None;
+    }
+    Some([
+        a[0].as_f64()? as f32,
+        a[1].as_f64()? as f32,
+        a[2].as_f64()? as f32,
+        a[3].as_f64()? as f32,
+    ])
 }
 
 /// One actor (hero, werewolf, boss, ...) with its states.
@@ -222,6 +286,11 @@ fn parse_state(v: &Value) -> StateDef {
     if let Some(s) = v.get("flip_h").and_then(|x| x.as_str()) {
         st.flip_h = Some(s.to_string());
     }
+    st.frame_w = v.get("frame_w").and_then(|x| x.as_u64()).map(|x| x as u32);
+    st.frame_h = v.get("frame_h").and_then(|x| x.as_u64()).map(|x| x as u32);
+    st.anchor = v.get("anchor").and_then(parse_f32_pair);
+    st.hitbox = v.get("hitbox").and_then(parse_f32_quad);
+    st.events = v.get("events").map(parse_events).unwrap_or_default();
     st
 }
 

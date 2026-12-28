@@ -18,6 +18,17 @@
     при повторном вызове того же состояния, `tick` с зажимом на длительности нецикличного клипа,
     `finished`, `frame`, `sample` → `(текстура, кадр)`). Тесты: циклы/перенос кадров, hold и финиш,
     нецикличный многокадровый клип, поведение `play`, библиотека и `sample`.
+- `kengai_assets2d` 0.1.0 — расширение (19 unit-тестов + 1 doc-тест):
+  - метаданные спрайтов в состояниях манифеста: `frame_w`/`frame_h` (размер кадра сетки),
+    `anchor` `[x, y]` (нормализованный якорь, `[0.5, 1.0]` = низ-центр), `hitbox` `[x, y, w, h]`,
+    `events` (`[{"frame": 2, "name": "hit"}]` или `{"3": "breath"}`) → `StateDef`/`Clip`
+    (`frame_size`, `anchor`, `hitbox`, `events`); `Clip::events_for_frame(frame)` и
+    `Clip::events_between(prev_time, new_time)` (события, пересечённые при продвижении времени,
+    с заворотом для цикличных клипов);
+  - горячая перезагрузка манифеста: `hotreload::HotManifest` (`load(path)`, `reload_if_changed()`
+    по хешу содержимого FNV-1a; при ошибке чтения/парсинга прежний манифест и библиотека
+    сохраняются, возвращается ошибка; `manifest()`, `library()`, `path()`); тесты: перезагрузка
+    при изменении файла, no-op без изменений, сохранение состояния при битом JSON, ошибки загрузки.
 - **`renderer_2d` 0.4.0**: `Texture::from_rgba(width, height, rgba)` с проверкой размера буфера (для
   загрузки через `kengai_assets2d`); тест `texture_from_rgba_validates_buffers`; всего 8 тестов.
 - **`hello_nightwatch` v3.6** (крейты движка: `renderer_2d` 0.4.0, `kengai_assets2d` 0.1.0,

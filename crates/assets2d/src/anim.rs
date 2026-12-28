@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::manifest::{ActorDef, AnimManifest, MotionSpec, StateDef, DEFAULT_FPS};
+use crate::manifest::{ActorDef, AnimManifest, FrameEvent, MotionSpec, StateDef, DEFAULT_FPS};
 
 /// A resolved animation clip (one state of an actor).
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +18,14 @@ pub struct Clip {
     pub hold_s: Option<f32>,
     /// Parsed motion parameters.
     pub motion: MotionSpec,
+    /// Sprite-sheet frame size in pixels `[w, h]` (from `frame_w`/`frame_h`).
+    pub frame_size: Option<[u32; 2]>,
+    /// Normalized anchor `[x, y]` (`[0.5, 1.0]` = bottom-center).
+    pub anchor: Option<[f32; 2]>,
+    /// Normalized hitbox `[x, y, w, h]`.
+    pub hitbox: Option<[f32; 4]>,
+    /// Frame events (sorted by frame).
+    pub events: Vec<FrameEvent>,
 }
 
 impl Clip {
@@ -39,6 +47,13 @@ impl Clip {
             looped: def.looped,
             hold_s: def.hold_s,
             motion: def.motion.clone(),
+            frame_size: match (def.frame_w, def.frame_h) {
+                (Some(w), Some(h)) => Some([w.max(1), h.max(1)]),
+                _ => None,
+            },
+            anchor: def.anchor,
+            hitbox: def.hitbox,
+            events: def.events.clone(),
         })
     }
 
@@ -68,6 +83,38 @@ impl Clip {
     /// Texture of the current frame.
     pub fn texture_at(&self, t: f32) -> &str {
         &self.textures[self.frame_at(t)]
+    }
+
+    /// Names of the events attached to `frame` (in manifest order).
+    pub fn events_for_frame(&self, frame: usize) -> Vec<&str> {
+        self.events
+            .iter()
+            .filter(|e| e.frame as usize == frame)
+            .map(|e| e.name.as_str())
+            .collect()
+    }
+
+    /// Events crossed when playback advances from `prev_time` to `new_time`
+    /// (frames strictly after `prev_time`'s frame and up to `new_time`'s frame).
+    /// Wraps around for looping clips; returns each event name once per crossing.
+    pub fn events_between(&self, prev_time: f32, new_time: f32) -> Vec<&str> {
+        let n = self.textures.len();
+        if n == 0 || self.events.is_empty() || new_time <= prev_time {
+            return Vec::new();
+        }
+        let f0 = (prev_time.max(0.0) * self.fps).floor() as i64;
+        let f1 = (new_time.max(0.0) * self.fps).floor() as i64;
+        let mut out = Vec::new();
+        let last = (f1 - f0).min(n as i64 * 2);
+        for step in 1..=last {
+            let fi = (f0 + step).rem_euclid(n as i64) as usize;
+            for e in &self.events {
+                if e.frame as usize == fi {
+                    out.push(e.name.as_str());
+                }
+            }
+        }
+        out
     }
 }
 
@@ -203,6 +250,10 @@ mod tests {
             looped: true,
             hold_s: None,
             motion: MotionSpec::default(),
+            frame_size: None,
+            anchor: None,
+            hitbox: None,
+            events: Vec::new(),
         };
         assert_eq!(clip.frame_at(0.0), 0);
         assert_eq!(clip.frame_at(0.05), 0);
@@ -222,6 +273,10 @@ mod tests {
             looped: false,
             hold_s: Some(0.36),
             motion: MotionSpec::default(),
+            frame_size: None,
+            anchor: None,
+            hitbox: None,
+            events: Vec::new(),
         };
         assert_eq!(clip.frame_at(0.0), 0);
         assert_eq!(clip.frame_at(5.0), 0);
@@ -243,6 +298,10 @@ mod tests {
             looped: false,
             hold_s: None,
             motion: MotionSpec::default(),
+            frame_size: None,
+            anchor: None,
+            hitbox: None,
+            events: Vec::new(),
         };
         assert_eq!(clip.frame_at(0.0), 0);
         assert_eq!(clip.frame_at(0.20), 1);
@@ -263,6 +322,10 @@ mod tests {
             looped: true,
             hold_s: None,
             motion: MotionSpec::default(),
+            frame_size: None,
+            anchor: None,
+            hitbox: None,
+            events: Vec::new(),
         };
         let mut an = Animator::new("hero");
         an.play("run");
@@ -310,5 +373,44 @@ mod tests {
         assert_eq!(an.sample(&lib), Some(("w_lunge.png", 0)));
         an.play("missing");
         assert_eq!(an.sample(&lib), None);
+    }
+
+    #[test]
+    fn clip_metadata_and_frame_events() {
+        let man = parse_manifest(r#"{"hero":{"states":{
+            "slash":{"texture":"s1.png","frame_w":64,"frame_h":64,"anchor":[0.5,1.0],"hitbox":[0.1,0.2,0.8,0.8],"hold_s":0.30,
+                     "events":[{"frame":0,"name":"swing"},{"frame":2,"name":"hit"}]},
+            "idle":{"texture":"i.png","loop":true,"events":{"1":"step","3":"breath"}}
+        }}}"#).unwrap();
+        let lib = Library::from_manifest(&man);
+        let slash = lib.clip("hero", "slash").unwrap();
+        assert_eq!(slash.frame_size, Some([64, 64]));
+        assert_eq!(slash.anchor, Some([0.5, 1.0]));
+        assert_eq!(slash.hitbox, Some([0.1, 0.2, 0.8, 0.8]));
+        assert_eq!(slash.events_for_frame(0), vec!["swing"]);
+        let idle = lib.clip("hero", "idle").unwrap();
+        assert_eq!(idle.events_for_frame(1), vec!["step"]);
+        assert_eq!(idle.events_for_frame(2), Vec::<&str>::new());
+        // events crossed while advancing (idle has 1 frame, events on frames 1 and 3 -> none on frame 0 only)
+        let multi = Clip {
+            textures: vec!["f0".into(), "f1".into(), "f2".into(), "f3".into()],
+            fps: 10.0,
+            looped: true,
+            hold_s: None,
+            motion: MotionSpec::default(),
+            frame_size: None,
+            anchor: None,
+            hitbox: None,
+            events: vec![
+                FrameEvent { frame: 1, name: "step".into() },
+                FrameEvent { frame: 3, name: "breath".into() },
+            ],
+        };
+        assert_eq!(multi.events_between(0.0, 0.05), Vec::<&str>::new());
+        assert_eq!(multi.events_between(0.0, 0.15), vec!["step"]);
+        assert_eq!(multi.events_between(0.15, 0.35), vec!["breath"]);
+        assert_eq!(multi.events_between(0.35, 0.45), Vec::<&str>::new()); // frame 0 has no event
+        assert_eq!(multi.events_between(0.45, 0.55), vec!["step"]); // loop wraps to frame 1
+        assert!(multi.events_between(0.5, 0.5).is_empty());
     }
 }
