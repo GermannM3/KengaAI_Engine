@@ -591,3 +591,59 @@ let chime = reverb(&tone(880.0, 880.0, 0.65, 48_000, 0.13, 3.2, Wave::Sine), 0.7
   `mix = 0` — dry без хвоста; реверб на импульсе затухает по окнам (e1 > e2 > e3), больше комната —
   больше энергии хвоста, сильнее damping — темнее хвост, каналы различаются; клампы NaN/∞/огромных
   значений дают конечные отсчёты. Плюс doc-тест `delay` + `reverb`.
+
+## 20. 2D-ассеты и анимации по манифесту (`kengai_assets2d` 0.1.0)
+
+`kengai_assets2d` — CPU-конвейер 2D-ассетов: декодирование PNG/WebP/… в RGBA8, мип-цепочка,
+JSON-манифест анимаций и state-machine кадров.
+
+```rust
+use kengai_assets2d::anim::{Animator, Library};
+use kengai_assets2d::manifest::parse_manifest;
+use kengai_assets2d::image_io;
+
+// 1. Манифест: акторы → состояния (texture/textures, fps, loop, hold_s, motion).
+let manifest = parse_manifest(include_str!("../assets/anim_manifest.json")).expect("manifest");
+let lib = Library::from_manifest(&manifest);
+println!("{}", lib.summary()); // hero(cast,dash,guard_hit,idle,run,slash) werewolf(idle,lunge,walk) ...
+
+// 2. Параметры движения из человекочитаемых строк `motion`.
+let walk = lib.clip("werewolf", "walk").unwrap();          // fps = 5.9, текстуры [idle, walk]
+let idle = &lib.actor("hero").unwrap().def.states["idle"]; // motion.bob_m / motion.bob_hz
+let death = &lib.actor("werewolf").unwrap().def.states["death"];
+let squash = death.motion.squash.unwrap_or([1.25, 0.22, 1.0]);
+let rot_s = death.motion.rotate_s.unwrap_or(0.38);
+
+// 3. State-machine: play() сбрасывает время только при смене состояния, tick() зажимает hold.
+let mut an = Animator::new("werewolf");
+an.play("walk");
+an.tick(dt, walk);
+let (texture_path, frame) = an.sample(&lib).unwrap();
+let _ = (idle, squash, rot_s, texture_path, frame);
+let mut pose = Animator::new("hero");
+pose.play("cast");
+let cast = lib.clip("hero", "cast").unwrap(); // hold_s = 0.36, loop = false
+pose.tick(dt, cast);
+if pose.finished(cast) { /* вернуть idle */ }
+
+// 4. Загрузка изображения и выгрузка в renderer_2d (PNG/WebP → RGBA8 → GPU-текстура).
+let img = image_io::decode(include_bytes!("../assets/hero_idle.png")).unwrap();
+image_io::validate(&img).unwrap();
+let mips = image_io::build_mip_chain(&img); // 760×306 → … → 1×1, box-фильтр
+let _tex = renderer_2d::Texture::from_rgba(img.width, img.height, img.rgba).unwrap();
+```
+
+Что важно:
+
+- `parse_manifest` принимает манифест формата NightWatch: состояния-объекты и состояния-списки имён
+  (наследуют текстуру актора), `hold_s` числом или строкой («0.24 (hit) / 0.5 (ward cast)» → 0.24),
+  строковые ключи верхнего уровня (`_comment`, `notes`) уходят в `manifest.notes`.
+- `parse_motion` понимает `bob X m @ Y Hz`, `scale pulse A/B -> C`, `scale pulse 1.0 + 0.22*flash,
+  decay 0.14 s`, `squash scale -> (x, y, z)`, `sink y V`, `rotate z R over S s`; прочий текст (`lean`,
+  `flip_h`, `dash`, `vfx`) сохраняется как поля `StateDef` и не исполняется.
+- `Library::from_manifest` пропускает состояния без текстуры (например `werewolf/hit`) — их `motion`
+  доступен через `def.states`, а клип можно собрать вручную через `Clip::from_state(def, Some(fallback))`.
+- `Clip::frame_at` для цикличных клипов заворачивает кадр, для нецикличных — зажимает последний;
+  `Animator::tick` зажимает время на `duration()` (`hold_s` или `кадры / fps`).
+- Тесты: `cargo test -p kengai_assets2d --offline` — 16 unit-тестов + 1 doc-тест (PNG/WebP round-trip,
+  мип-цепочка, парсинг манифеста и motion-строк, кадры/перенос/hold/финиш/`play`/`sample`).
