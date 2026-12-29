@@ -41,6 +41,7 @@ use renderer_2d::{Atlas, Camera2D, Config2D, DrawList, FilterMode, Rect, Rendere
 use std::sync::Arc;
 
 mod interactive;
+mod live_audio;
 
 const VW: f32 = 1280.0;
 const VH: f32 = 720.0;

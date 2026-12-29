@@ -14,6 +14,7 @@
 
 use super::*;
 use kengai_assets2d::anim::Animator;
+use crate::live_audio::LiveAudio;
 
 // ------------------------------------------------------------------ tiny 3x5 bitmap font
 fn glyph(c: char) -> [u8; 5] {
@@ -186,7 +187,24 @@ struct Particle {
     tile: usize,
 }
 
+/// Gameplay events drained by the live mixer every simulation step (not part of state_hash).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SoundEvent {
+    Shot,
+    Hit,
+    Block,
+    Dash,
+    Hurt,
+    Growl(bool),
+    Death(bool),
+    WaveStart,
+    Win,
+    Lose,
+}
+
 pub struct Game {
+    pub sfx_events: Vec<SoundEvent>,
+    pub paused_ui: bool,
     seed: u32,
     rng: Rng,
     pub t: f32,
@@ -221,6 +239,8 @@ pub struct Game {
 impl Game {
     pub fn new(seed: u32, tune: &AnimTune) -> Game {
         let mut g = Game {
+            sfx_events: Vec::new(),
+            paused_ui: false,
             seed,
             rng: Rng(seed),
             t: 0.0,
@@ -318,6 +338,7 @@ impl Game {
         if kind == EKind::Boss {
             self.boss_alive = true;
         }
+        self.sfx_events.push(SoundEvent::Growl(kind == EKind::Boss));
         let _ = r;
         for i in 0..8 {
             let a = i as f32 / 8.0 * std::f32::consts::TAU + seed;
@@ -362,6 +383,7 @@ impl Game {
             self.restart();
             return;
         }
+        self.sfx_events.clear();
         self.cast_anim = (self.cast_anim - STEP).max(0.0);
         self.hurt_anim = (self.hurt_anim - STEP).max(0.0);
         self.shield_flash = (self.shield_flash - STEP).max(0.0);
@@ -395,6 +417,7 @@ impl Game {
             self.dash_invuln = DASH_TIME + 0.06;
             self.dash_dir = mv;
             self.mana -= DASH_COST;
+            self.sfx_events.push(SoundEvent::Dash);
             self.burst(self.hero, 6, col(0.45, 0.72, 1.0, 0.7), 120.0, GLOW);
         }
         if self.dash_t > 0.0 {
@@ -431,6 +454,7 @@ impl Game {
                 life: SHOT_LIFE,
             });
             self.shake = self.shake.max(1.2);
+            self.sfx_events.push(SoundEvent::Shot);
         }
 
         // ---- spawn queue ----
@@ -493,6 +517,7 @@ impl Game {
                             EKind::Boss => 0.58,
                         };
                         e.lunge_dir = dir;
+                        self.sfx_events.push(SoundEvent::Growl(e.kind == EKind::Boss));
                     }
                 }
                 EState::Windup => {
@@ -528,9 +553,11 @@ impl Game {
                                 self.shield_flash = 0.25;
                                 self.mana = (self.mana - 6.0).max(0.0);
                                 hero_hit = true;
+                                self.sfx_events.push(SoundEvent::Block);
                             } else {
                                 hero_dmg += base;
                                 hero_hit = true;
+                                self.sfx_events.push(SoundEvent::Hurt);
                             }
                         }
                     }
@@ -620,6 +647,7 @@ impl Game {
                         e.state = EState::Dead;
                         e.dead_t = 0.0;
                         kills_now += 1;
+                        self.sfx_events.push(SoundEvent::Death(e.kind == EKind::Boss));
                         if e.kind == EKind::Boss {
                             self.boss_alive = false;
                             self.shake = self.shake.max(9.0);
@@ -627,7 +655,10 @@ impl Game {
                         } else {
                             self.shake = self.shake.max(3.0);
                         }
-                    } else if e.kind == EKind::Wolf && e.state != EState::Lunge && e.state != EState::Windup {
+                    } else {
+                        self.sfx_events.push(SoundEvent::Hit);
+                    }
+                    if e.hp > 0.0 && e.kind == EKind::Wolf && e.state != EState::Lunge && e.state != EState::Windup {
                         e.state = EState::Knock;
                         e.st_t = 0.16;
                         let l = (s.vel[0] * s.vel[0] + s.vel[1] * s.vel[1]).sqrt().max(1e-3);
@@ -659,6 +690,7 @@ impl Game {
             if self.hp <= 0.0 {
                 self.outcome = Outcome::Lose;
                 self.outcome_t = 0.0;
+                self.sfx_events.push(SoundEvent::Lose);
             }
         }
 
@@ -667,10 +699,12 @@ impl Game {
             if self.spawn.is_empty() && self.alive_enemies() == 0 {
                 if self.wave == 1 {
                     self.start_wave(2);
+                    self.sfx_events.push(SoundEvent::WaveStart);
                     self.burst(self.hero, 10, col(0.5, 0.8, 1.0, 0.8), 160.0, GLOW);
                 } else {
                     self.outcome = Outcome::Win;
                     self.outcome_t = 0.0;
+                    self.sfx_events.push(SoundEvent::Win);
                     self.burst(self.hero, 18, col(0.6, 0.9, 1.0, 0.9), 240.0, SPARK);
                 }
             }
@@ -1194,6 +1228,11 @@ fn render_game(r: &mut Renderer2D, assets: &Assets, g: &Game) -> Result<Vec<u32>
         }
         text_centered(&mut draw, assets.solid, "PRESS R TO RESTART", 640.0, 410.0, 3.0, col(0.95, 0.85, 0.55, a), 102.5);
     }
+    if g.paused_ui {
+        draw.push_raw(assets.solid, [0.0, 0.0, 1.0, 1.0], hrect(0.0, 0.0, VW, VH), col(0.01, 0.02, 0.04, 0.45), par, 103.0);
+        text_centered(&mut draw, assets.solid, "PAUSED", 640.0, 320.0, 7.0, col(0.82, 0.93, 1.0, 0.95), 103.5);
+        text_centered(&mut draw, assets.solid, "PRESS P TO RESUME", 640.0, 380.0, 2.6, col(0.62, 0.78, 0.95, 0.9), 103.5);
+    }
     // damage flash
     if g.hit_flash > 0.0 {
         draw.push_raw(assets.solid, [0.0, 0.0, 1.0, 1.0], hrect(-30.0, -30.0, VW + 60.0, VH + 60.0), col(1.0, 0.2, 0.12, 0.20 * g.hit_flash), par, 102.8);
@@ -1220,6 +1259,8 @@ struct PlayApp {
     acc: f32,
     view: [f32; 2],
     frames: u64,
+    audio: Option<LiveAudio>,
+    outcome_state: u8,
 }
 
 impl PlayApp {
@@ -1252,23 +1293,71 @@ impl PlayApp {
     }
 }
 
+fn apply_sound_events(game: &mut Game, audio: &mut Option<LiveAudio>, outcome_state: &mut u8) {
+    let oc = match game.outcome {
+        Outcome::Playing => 0u8,
+        Outcome::Win => 1,
+        Outcome::Lose => 2,
+    };
+    if oc != *outcome_state {
+        if oc != 0 {
+            if let Some(a) = audio.as_mut() {
+                a.set_outcome(oc == 1);
+            }
+        } else if let Some(a) = audio.as_mut() {
+            a.start_ambient();
+        }
+        *outcome_state = oc;
+    }
+    let Some(a) = audio.as_mut() else {
+        game.sfx_events.clear();
+        return;
+    };
+    let events: Vec<SoundEvent> = game.sfx_events.drain(..).collect();
+    for ev in events {
+        match ev {
+            SoundEvent::Shot => a.shot(0.0),
+            SoundEvent::Hit => a.hit(0.0),
+            SoundEvent::Block => a.block(0.0),
+            SoundEvent::Dash => a.dash(0.0),
+            SoundEvent::Hurt => a.hurt(0.0),
+            SoundEvent::Growl(boss) => a.growl(0.0, boss),
+            SoundEvent::Death(boss) => a.death(0.0, boss),
+            SoundEvent::WaveStart => a.wave_start(),
+            // Win/Lose also flip outcome_state -> music crossfade + sting above.
+            SoundEvent::Win | SoundEvent::Lose => {}
+        }
+    }
+}
+
 impl kengai_shell::FrameSource for PlayApp {
     fn update(&mut self, dt: f32, input: &mut kengai_shell::InputState) -> Option<Vec<u32>> {
-        let pad = self.live_pad(input);
-        // Restart / dash edges apply once on the next fixed step.
-        self.acc += dt.min(0.1);
-        let mut first = true;
-        while self.acc >= STEP {
-            let mut p = pad;
-            if !first {
-                p.dash = false;
-                p.restart = false;
+        // P toggles pause (simulation frozen + mixer paused).
+        if input.was_pressed(kengai_shell::Key::P) {
+            let p = !self.game.paused_ui;
+            self.game.paused_ui = p;
+            if let Some(a) = self.audio.as_mut() {
+                a.set_paused(p);
             }
-            self.game.step(p);
-            first = false;
-            self.acc -= STEP;
-            if self.acc < STEP {
-                break;
+        }
+        let pad = if self.game.paused_ui { Pad::default() } else { self.live_pad(input) };
+        // Restart / dash edges apply once on the next fixed step.
+        if !self.game.paused_ui {
+            self.acc += dt.min(0.1);
+            let mut first = true;
+            while self.acc >= STEP {
+                let mut p = pad;
+                if !first {
+                    p.dash = false;
+                    p.restart = false;
+                }
+                self.game.step(p);
+                first = false;
+                self.acc -= STEP;
+                apply_sound_events(&mut self.game, &mut self.audio, &mut self.outcome_state);
+                if self.acc < STEP {
+                    break;
+                }
             }
         }
         if self.acc < 0.0 {
@@ -1289,6 +1378,9 @@ impl kengai_shell::FrameSource for PlayApp {
     }
 
     fn shutdown(&mut self) {
+        if let Some(a) = self.audio.as_mut() {
+            a.shutdown();
+        }
         let outcome = match self.game.outcome {
             Outcome::Win => "win",
             Outcome::Lose => "lose",
@@ -1311,9 +1403,19 @@ pub fn run_play() -> Result<(), String> {
         .and_then(|s| s.parse::<u64>().ok());
     let (r, assets) = load_renderer();
     let game = Game::new(0xD0_2042, &assets.tune);
-    let app = PlayApp { r, assets, game, acc: 0.0, view: [1280.0, 720.0], frames: 0 };
+    let audio = LiveAudio::start();
+    if let Some(a) = audio.as_ref() {
+        println!(
+            "[hello_nightwatch] live audio: backend={} rain_loop={:.1}s pad_loop={:.1}s clips=15 output_running={}",
+            kengai_audio::backend_name(),
+            a.rain.duration(),
+            a.pad.duration(),
+            a.output_running()
+        );
+    }
+    let app = PlayApp { r, assets, game, acc: 0.0, view: [1280.0, 720.0], frames: 0, audio, outcome_state: 0 };
     let cfg = kengai_shell::ShellConfig {
-        title: "Hello Nightwatch — interactive · WASD move · mouse aim · LMB/F fire · Space shield · Shift dash · R restart · F11 fullscreen · Esc exit".to_string(),
+        title: "Hello Nightwatch — interactive · WASD move · mouse aim · LMB/F fire · Space shield · Shift dash · P pause · R restart · F11 fullscreen · Esc exit".to_string(),
         max_frames,
         ..Default::default()
     };

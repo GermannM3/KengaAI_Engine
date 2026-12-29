@@ -770,3 +770,66 @@ assert_eq!(g.state_hash(), g2.state_hash());
   поэтому кадры детерминированного прогона совпадают с окном.
 - Проверка: `cargo run -p hello_nightwatch --offline -- --autotest` (добавлено в CI) —
   `outcome=win frames=1160 hash_match=true`, `lose-check: outcome=lose frames=651 ok=true`.
+
+## 23. Живой звук в интерактивном цикле (`kengai_audio` 0.5.0: микшер, шины, петли, кроссфейд, пауза)
+
+Схема из `demos/hello_nightwatch/src/live_audio.rs`: один `AudioMixer` (48 кГц) + `open_output`
+(waveOut), эмбиент на шине `Music`, эффекты на шине `Sfx`, события игры — отдельный список, который
+не входит в `state_hash`.
+
+```rust
+use std::sync::{Arc, Mutex};
+use kengai_audio::*;
+
+let sr = 48_000u32;
+let mixer = Arc::new(Mutex::new(AudioMixer::new(sr)));
+{
+    let mut m = mixer.lock().unwrap();
+    m.set_bus_volume(Bus::Master, 0.9);
+    m.set_bus_volume(Bus::Music, 0.85);
+    m.set_bus_volume(Bus::Sfx, 0.95);
+}
+let output = open_output(mixer.clone(), sr)?; // waveOut, 3 буфера по 1024 кадра
+
+// Зацикленный дождь без щелчка: декорелированный стерео-шум, затем «сшивка» петли
+// equal-power кроссфейдом головы и хвоста (make_seamless в примере).
+let rain = Arc::new(seamless_noise_clip(sr, 4.0, 0.35));
+let pad = Arc::new(pad_loop_clip(sr, 6.0)); // частоты кратны периоду петли -> фаза непрерывна
+
+let mut m = mixer.lock().unwrap();
+let rain_voice = m.play(rain.clone(), PlayParams::music(0.34, 0.8).with_looping(true));
+m.crossfade_music(Some(pad.clone()), 0.42, 0.6);
+
+// SFX по событиям игры (вызывается после каждого шага симуляции).
+for ev in game.sfx_events.drain(..) {
+    match ev {
+        SoundEvent::Shot => { m.play(shot.clone(), PlayParams::sfx(0.34, 0.0)); }
+        SoundEvent::Hit => { m.play(hit.clone(), PlayParams::sfx(0.42, 0.0)); }
+        SoundEvent::Growl(boss) => { m.play(if boss { roar.clone() } else { growl.clone() }, PlayParams::sfx(0.34, 0.0)); }
+        _ => {}
+    }
+}
+
+// Пауза: симуляция стоит, микшер глушится.
+m.set_paused(true);
+
+// Победа/поражение: остановить дождь и кроссфейдом сменить музыку + стинг.
+m.stop_voice(rain_voice, 0.6);
+m.crossfade_music(Some(win_amb.clone()), 0.5, 0.9);
+m.play(victory_sting.clone(), PlayParams::sfx(0.55, 0.0));
+
+// Выход: остановить шины и корректно закрыть waveOut.
+m.stop_bus(Bus::Music, 0.05);
+m.stop_bus(Bus::Sfx, 0.05);
+drop(m);
+output.stop();
+```
+
+- `AudioClip` — всегда стерео (интерлев `L,R`), 48 кГц; `from_stereo(name, sr, samples)`.
+- Петли: либо периодический сигнал (частоты = целое число циклов на длину петли), либо явный
+  equal-power кроссфейд головы с хвостом (`make_seamless`); `PlayParams::music(v, fade).with_looping(true)`.
+- Кроссфейд: `AudioMixer::crossfade_music(Some(clip), volume, duration)`; остановка с затуханием:
+  `stop_voice(id, fade_out)`, `stop_bus(bus, fade_out)`.
+- Пауза: `AudioMixer::set_paused(bool)`; позиционный звук: `PlayParams::sfx(vol, pan)` (pan −1..+1).
+- События звука держите отдельно от состояния симуляции, чтобы детерминированный `state_hash()` и
+  реплей не зависели от аудио.
