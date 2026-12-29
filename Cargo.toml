@@ -60,7 +60,7 @@ kengai_water = { version = "0.1.0", path = "crates/water" }
 kengai_physics2d = { version = "0.1.0", path = "crates/physics2d" }
 kengai_sprite = { version = "0.1.0", path = "crates/sprite" }
 kengai_audio = { version = "0.5.0", path = "crates/audio" }
-kengai_assets2d = { version = "0.1.0", path = "crates/assets2d" }
+kengai_assets2d = { version = "0.2.0", path = "crates/assets2d" }
 kengai_shell = { version = "0.1.0", path = "crates/shell" }
 kengai_runtime = { version = "0.1.0", path = "crates/runtime" }
 renderer_wgpu = { version = "0.1.0", path = "crates/renderer_wgpu" }

@@ -1,3 +1,43 @@
+## Не выпущено (`kengai_assets2d` 0.2.0 — упаковщик атласов, JSON-манифест атласа, горячая перезагрузка изображений/атласов; демо `hello_nightwatch` v4.0 — `--atlas`)
+
+- **`kengai_assets2d` 0.2.0** (`crates/assets2d`, 28 unit-тестов + 1 doc-тест, CPU-only; было 19 + 1) — **P0-4**:
+  - `atlas` (новый модуль): `Rect` (top-left пиксели, `contains`/`area`), `AtlasLayout` (размер атласа,
+    `BTreeMap<String, Rect>` кадров, опциональные `anchors`; `frame`/`uv` (нормированные `[u0,v0,u1,v1]`,
+    v вниз) / `anchor`/`set_anchor` (проверка 0..=1 и существования кадра) / `fill_ratio` / `validate` /
+    `overlaps` / `to_json`/`from_json` с валидацией границ и пересечений).
+  - `pack(sizes, max_width, padding)` — shelf-упаковщик: сортировка по высоте (затем ширине, затем имени),
+    полки слева направо, padding между спрайтами и по краю; ошибки на пустой список, нулевой размер,
+    дубликаты имён, спрайт шире `max_width - 2*padding`. `round_pow2` округляет размеры атласа до степеней
+    двойки. `blit(dst, dx, dy, src, flip_h)` — копирование с отражением и отсечением по границам.
+    `build(images, max_width, padding, power_of_two)` — упаковка набора картинок в один RGBA-атлас
+    (прозрачный фон, попиксельная сверка размеров).
+  - `hotimage` (новый модуль): `HotImage` (файл изображения, перечитывается при смене байтов),
+    `HotAtlas` (JSON-манифест + PNG-атлас: перезагрузка при изменении любого файла, совместная проверка
+    размеров, счётчик `reloads`), `HotPackedAtlas` (папка PNG/JPG/WebP/BMP → переупаковка при
+    добавлении/удалении/правке файла; дубликаты stem — ошибка). Во всех трёх FNV-1a content-hash, при
+    ошибке чтения/декодирования прежнее состояние остаётся активным, ошибка возвращается.
+  - `image_io::encode_png(img)` — запись RGBA8 в PNG (для упаковщика и превью) + тест round-trip.
+  - Тесты: +8 (`atlas`: размещение без пересечений и с padding, ошибки упаковщика, попиксельный blit,
+    flip/clip, JSON round-trip и валидация; `hotimage`: HotImage reload/ошибка, HotAtlas reload
+    манифеста и картинки/ошибки, HotPackedAtlas add/edit/remove/ошибка) + 1 (`encode_png`).
+- **`demos/hello_nightwatch` v4.0** (крейт `hello_nightwatch` 0.1.0) — `--atlas [outdir] [--watch]`:
+  новый модуль `src/atlas_pack.rs` упаковывает 12 встроенных спрайтов (герой 5, оборотни 6, босс) через
+  `kengai_assets2d::atlas::build` (max_width 1024, padding 2, pow2) в `sprites_atlas.png` +
+  `sprites_atlas.json` с якорями, затем загружает их обратно через `HotAtlas` и сверяет каждый кадр
+  попиксельно; `--watch` правит якорь в JSON на диске и проверяет, что `HotAtlas::reload_if_changed`
+  подхватывает правку и восстановление (reloads=2), затем steady state без перезагрузок. Прогон:
+  `12 sprites (3245280 px source) -> 1024x8192 RGBA, fill 38.7%, png 3591263 B, json 1707 B`,
+  `verified=12/12 pixel-identical`, `anchor(hero_idle)=[0.5, 1.0]`,
+  `uv(hero_idle)=[0.3027, 0.1863, 0.6016, 0.2791]`. Атлас большой (8192 px по высоте из-за pow2 и
+  исходных спрайтов ~565–1000 px), в `--play`/`--autotest` он пока не используется (спрайты грузятся как
+  раньше — по одному, из встроенных PNG). CI: новый шаг `Atlas packer roundtrip + hot reload (P0-4)`
+  (`--atlas ... --watch`) после autotest-шага.
+  - `--autotest` без изменений: `outcome=win frames=1160 time=19.33s wave=2 kills=8 alive=0 hp=92%
+    mana=74% hash=fbbbcf1acea6322f`, `replay: frames=1160 hash_match=true events=80`,
+    `lose-check: outcome=lose frames=651 ok=true`.
+  - Итог по тестам: **16 крейтов, 161/161 unit-тестов** (было 152/152: +9 `kengai_assets2d`), док-тестов 8
+    (проверено локально `cargo test` по 16 крейтам: `unit 161 doc 8`, все ok).
+
 ## Не выпущено (демо `hello_nightwatch` v3.9 — живой звук в интерактивном эпизоде: `kengai_audio` + waveOut, зацикленный дождь, SFX по событиям, кроссфейд и пауза)
 
 - `demos/hello_nightwatch` v3.9 (крейты движка не менялись; `kengai_audio` 0.5.0, `kengai_shell` 0.1.0,

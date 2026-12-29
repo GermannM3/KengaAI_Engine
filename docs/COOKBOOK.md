@@ -833,3 +833,53 @@ output.stop();
 - Пауза: `AudioMixer::set_paused(bool)`; позиционный звук: `PlayParams::sfx(vol, pan)` (pan −1..+1).
 - События звука держите отдельно от состояния симуляции, чтобы детерминированный `state_hash()` и
   реплей не зависели от аудио.
+
+## 24. Атласы и горячая перезагрузка изображений (`kengai_assets2d` 0.2.0: `atlas`, `hotimage`)
+
+Упаковка набора спрайтов в один RGBA-атлас + JSON-манифест и загрузка его в рантайме с перезагрузкой
+на лету (так сделано в `demos/hello_nightwatch/src/atlas_pack.rs`, режим `--atlas [outdir] [--watch]`).
+
+```rust
+use kengai_assets2d::atlas;
+use kengai_assets2d::hotimage::HotAtlas;
+use kengai_assets2d::image_io;
+
+// 1) Упаковка (сборка/CLI): картинки уже декодированы в RGBA8.
+let images: Vec<(String, image_io::ImageData)> = load_sprites();
+let built = atlas::build(&images, 1024, 2, true)?; // max_width, padding, pow2
+let mut layout = built.layout;
+layout.set_anchor("hero_idle", [0.5, 1.0])?;        // якорь 0..=1 (по умолчанию [0.5, 1.0])
+assert!(layout.overlaps().is_none());
+std::fs::write("sprites_atlas.png", image_io::encode_png(&built.image)?)?;
+std::fs::write("sprites_atlas.json", layout.to_json())?;
+
+// 2) Рантайм: загрузка манифеста + PNG и горячая перезагрузка при правке любого файла.
+let mut hot = HotAtlas::load("sprites_atlas.json", "sprites_atlas.png")?;
+let uv = hot.uv("hero_idle").unwrap();               // [u0, v0, u1, v1], v растёт вниз
+let anchor = hot.layout().anchor("hero_idle");       // [0.5, 1.0]
+// каждый кадр: если файлы изменились — перечитать; при ошибке остаётся прежний атлас
+match hot.reload_if_changed() {
+    Ok(true) => { /* перезалить hot.image() в renderer_2d::Texture::from_rgba */ }
+    Ok(false) => {}
+    Err(e) => eprintln!("atlas reload failed, keeping previous: {e}"),
+}
+
+// 3) Папка спрайтов, которая переупаковывается сама (add/remove/edit).
+let mut packed = kengai_assets2d::hotimage::HotPackedAtlas::load_dir("sprites/", 1024, 2, true)?;
+if packed.reload_if_changed()? {
+    // packed.layout().uv(name), packed.image()
+}
+
+// 4) Один файл изображения (например, фон или портрет).
+let mut img = kengai_assets2d::hotimage::HotImage::load("bg.png")?;
+if img.reload_if_changed()? { /* img.image() */ }
+```
+
+- `atlas::pack(&[(name, w, h)], max_width, padding)` — только раскладка (без картинок); `round_pow2(&mut layout)`
+  округляет размеры до степеней двойки; `atlas::blit(&mut dst, dx, dy, &src, flip_h)` — копирование с
+  отражением и отсечением.
+- `AtlasLayout::from_json` проверяет, что кадры внутри атласа и не пересекаются; `HotAtlas` дополнительно
+  сверяет размеры PNG с манифестом.
+- Все горячие ручки сравнивают FNV-1a content-hash (работает при грубой гранулярности mtime), а при
+  ошибке чтения/декодирования сохраняют последнее удачное состояние.
+- Тесты: `cargo test -p kengai_assets2d --offline` — 28 unit-тестов + 1 doc-тест.

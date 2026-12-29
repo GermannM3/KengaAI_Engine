@@ -43,6 +43,8 @@ jobs:
 
       - name: Autotest (deterministic interactive episode)
         run: cargo run -p hello_nightwatch --offline -- --autotest
+      - name: Atlas packer roundtrip + hot reload (P0-4)
+        run: cargo run -p hello_nightwatch --offline -- --atlas "${{ runner.temp }}/nw_atlas" --watch
 
   windows:
     name: Windows x64 (check + unit tests)

@@ -10,7 +10,7 @@
 use std::sync::{Arc, Mutex};
 
 use kengai_audio::{
-    bandpass, delay, highpass, lowpass, noise_burst, open_output, reverb, tone, AudioClip, AudioMixer, AudioOutput, Bus, PlayParams, VoiceId, Wave,
+    delay, highpass, lowpass, noise_burst, open_output, reverb, tone, AudioClip, AudioMixer, AudioOutput, Bus, PlayParams, VoiceId, Wave,
 };
 
 pub const SR: u32 = 48_000;

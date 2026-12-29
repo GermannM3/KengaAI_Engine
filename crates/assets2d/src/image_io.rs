@@ -72,6 +72,18 @@ pub fn build_mip_chain(base: &ImageData) -> Vec<ImageData> {
     chain
 }
 
+/// Encode an RGBA8 image to PNG bytes (for writing packed atlases / previews).
+pub fn encode_png(img: &ImageData) -> Result<Vec<u8>, String> {
+    validate(img)?;
+    let im = image::RgbaImage::from_raw(img.width, img.height, img.rgba.clone())
+        .ok_or_else(|| "encode png: bad dimensions".to_string())?;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(im)
+        .write_to(&mut buf, image::ImageOutputFormat::Png)
+        .map_err(|e| format!("encode png: {e}"))?;
+    Ok(buf.into_inner())
+}
+
 /// Validated RGBA buffer for renderers: `Ok` when `rgba.len() == width * height * 4`.
 pub fn validate(img: &ImageData) -> Result<(), String> {
     let need = img.width as usize * img.height as usize * 4;
@@ -137,6 +149,16 @@ mod tests {
         for (a, b) in out.rgba.iter().zip(src.rgba.iter()) {
             assert!((*a as i32 - *b as i32).abs() <= 4, "webp pixel drift {a} vs {b}");
         }
+    }
+
+    #[test]
+    fn encode_png_roundtrip_and_validation() {
+        let src = sample_rgba();
+        let png = encode_png(&src).expect("encode png");
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        assert_eq!(decode(&png).expect("decode png"), src);
+        let bad = ImageData { width: 2, height: 2, rgba: vec![0; 3] };
+        assert!(encode_png(&bad).is_err());
     }
 
     #[test]

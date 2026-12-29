@@ -40,6 +40,7 @@ use kengai_audio::{bandpass, delay, encode_wav_pcm16, highpass, lowpass, noise_b
 use renderer_2d::{Atlas, Camera2D, Config2D, DrawList, FilterMode, Rect, Renderer2D, Texture};
 use std::sync::Arc;
 
+mod atlas_pack;
 mod interactive;
 mod live_audio;
 
@@ -1404,6 +1405,13 @@ fn main() {
     if args.iter().any(|a| a == "--autotest") {
         if let Err(e) = interactive::run_autotest(&args) {
             eprintln!("[hello_nightwatch] autotest failed: {e}");
+            std::process::exit(3);
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--atlas") {
+        if let Err(e) = atlas_pack::run(&args) {
+            eprintln!("[hello_nightwatch] atlas failed: {e}");
             std::process::exit(3);
         }
         return;
