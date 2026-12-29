@@ -41,6 +41,9 @@ jobs:
       - name: Build examples
         run: cargo build -p hello_kenga -p render_offscreen -p hello_2d -p hello_platformer -p hello_nightwatch
 
+      - name: Autotest (deterministic interactive episode)
+        run: cargo run -p hello_nightwatch --offline -- --autotest
+
   windows:
     name: Windows x64 (check + unit tests)
     runs-on: windows-latest

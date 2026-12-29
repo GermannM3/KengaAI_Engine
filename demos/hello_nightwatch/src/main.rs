@@ -28,13 +28,19 @@
 //! 6 s stereo soundscape offline through `kengai_audio` and writes PCM16 WAV.
 //!
 //! Run: `cargo run --release -p hello_nightwatch --offline -- hello_nightwatch.ppm`
-//! Windowed playback (P0-1 `kengai_shell`): `cargo run --release -p hello_nightwatch --offline -- --play`
-//! opens a 1280x720 window (vsync, 60 FPS, FPS + frame counter in the title), loops the three-scene
-//! slice in real time; WASD/arrows move the hunter, Space pauses, R restarts, F11 fullscreen, Esc closes.
+//! Interactive episode (P0-2 `kengai_shell` + `renderer_2d` + `kengai_assets2d`):
+//! `cargo run --release -p hello_nightwatch --offline -- --play` opens a 1280x720 window
+//! (vsync, FPS + frame counter in the title) with real game state: WASD movement, mouse aim,
+//! LMB/F bolts, Space shield, Shift dash, two waves of werewolves (3 + 4 + alpha boss), HP/mana,
+//! victory/defeat, R restart, hero-follow camera with shake, Esc closes.
+//! `--autotest [--frames N]` runs a deterministic bot headless, records inputs, replays them on a
+//! fresh game and compares state hashes frame-by-frame (deterministic replay).
 
 use kengai_audio::{bandpass, delay, encode_wav_pcm16, highpass, lowpass, noise_burst, reverb, tone, AudioMixer, PlayParams, Wave};
 use renderer_2d::{Atlas, Camera2D, Config2D, DrawList, FilterMode, Rect, Renderer2D, Texture};
 use std::sync::Arc;
+
+mod interactive;
 
 const VW: f32 = 1280.0;
 const VH: f32 = 720.0;
@@ -458,6 +464,7 @@ fn write_ppm(path: &str, pixels: &[u32], w: u32, h: u32) -> Result<(), String> {
 }
 
 /// Timings and motion parameters extracted from `anim_manifest.json` via `kengai_assets2d`.
+#[derive(Clone)]
 struct HeroTune {
     height_m: f32,
     bob_m: f32,
@@ -466,6 +473,7 @@ struct HeroTune {
     hold_hit: f32,
 }
 
+#[derive(Clone)]
 struct WolfTune {
     height_m: f32,
     bob_m: f32,
@@ -481,6 +489,7 @@ struct WolfTune {
     rotate_s: f32,
 }
 
+#[derive(Clone)]
 struct BossTune {
     height_m: f32,
     lunge_pulse: [f32; 3],
@@ -488,6 +497,7 @@ struct BossTune {
     hit_decay: f32,
 }
 
+#[derive(Clone)]
 struct AnimTune {
     hero: HeroTune,
     wolf: WolfTune,
@@ -1383,129 +1393,21 @@ fn load_renderer() -> (Renderer2D, Assets) {
     (r, assets)
 }
 
-struct PlaySource {
-    r: Renderer2D,
-    assets: Assets,
-    st: State,
-    rng: Rng,
-    steps: u32,
-    acc: f32,
-    paused: bool,
-    hero_off: [f32; 2],
-    base_hero: [f32; 2],
-    frames: u64,
-}
-
-impl PlaySource {
-    fn reset_script(&mut self) {
-        self.st = State::new();
-        self.rng = Rng(0x4E49_4748);
-        self.steps = 0;
-        self.acc = 0.0;
-        self.base_hero = HERO_HOME;
-    }
-}
-
-impl kengai_shell::FrameSource for PlaySource {
-    fn update(&mut self, dt: f32, input: &mut kengai_shell::InputState) -> Option<Vec<u32>> {
-        use kengai_shell::Key;
-        if input.was_pressed(Key::Space) {
-            self.paused = !self.paused;
-        }
-        if input.was_pressed(Key::R) {
-            self.reset_script();
-            self.hero_off = [0.0, 0.0];
-            self.paused = false;
-        }
-        if !self.paused {
-            // RawInput preview: WASD / arrows shift the hunter on top of the scripted motion.
-            let mut mv = [0.0f32, 0.0f32];
-            if input.is_held(Key::A) || input.is_held(Key::Left) {
-                mv[0] -= 1.0;
-            }
-            if input.is_held(Key::D) || input.is_held(Key::Right) {
-                mv[0] += 1.0;
-            }
-            if input.is_held(Key::W) || input.is_held(Key::Up) {
-                mv[1] -= 1.0;
-            }
-            if input.is_held(Key::S) || input.is_held(Key::Down) {
-                mv[1] += 1.0;
-            }
-            self.hero_off[0] = (self.hero_off[0] + mv[0] * 150.0 * dt).clamp(-420.0, 420.0);
-            self.hero_off[1] = (self.hero_off[1] + mv[1] * 110.0 * dt).clamp(-180.0, 180.0);
-            self.acc += dt.min(0.1);
-            while self.acc >= DT {
-                self.st.t = self.steps as f32 * DT;
-                self.st.step(&mut self.rng);
-                self.steps += 1;
-                self.acc -= DT;
-                if self.st.t >= T_END {
-                    // Loop the 9.6 s slice: street -> interior -> boss -> street.
-                    self.reset_script();
-                    break;
-                }
-            }
-            self.base_hero = self.st.hero;
-        }
-        self.st.hero = [
-            (self.base_hero[0] + self.hero_off[0]).clamp(70.0, VW - 60.0),
-            (self.base_hero[1] + self.hero_off[1]).clamp(210.0, VH - 80.0),
-        ];
-        self.frames += 1;
-        match render_pixels(&mut self.r, &self.assets, &self.st) {
-            Ok(px) => Some(px),
-            Err(e) => {
-                eprintln!("[hello_nightwatch] play render error: {e}");
-                None
-            }
-        }
-    }
-
-    fn shutdown(&mut self) {
-        println!(
-            "[hello_nightwatch] play stopped: {} frames, hero offset ({:.0}, {:.0})",
-            self.frames, self.hero_off[0], self.hero_off[1]
-        );
-    }
-}
-
-/// Windowed real-time playback of the slice (`--play`): `kengai_shell` window +
-/// `renderer_2d` frames; the 60 Hz script loops, WASD/arrows move the hunter.
 fn run_play() -> Result<(), String> {
-    // Optional `--frames N` (with `--play`) closes the window after N frames (autotest/benchmark).
-    let args: Vec<String> = std::env::args().collect();
-    let max_frames = args
-        .iter()
-        .position(|a| a == "--frames")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|s| s.parse::<u64>().ok());
-    let (r, assets) = load_renderer();
-    let mut src = PlaySource {
-        r,
-        assets,
-        st: State::new(),
-        rng: Rng(0x4E49_4748),
-        steps: 0,
-        acc: 0.0,
-        paused: false,
-        hero_off: [0.0, 0.0],
-        base_hero: HERO_HOME,
-        frames: 0,
-    };
-    src.st.step(&mut src.rng);
-    src.base_hero = src.st.hero;
-    let cfg = kengai_shell::ShellConfig {
-        title: "Hello Nightwatch — play · WASD/стрелки — герой · Space — пауза · R — рестарт · F11 — фуллскрин · Esc — выход".to_string(),
-        max_frames,
-        ..Default::default()
-    };
-    kengai_shell::run(cfg, Box::new(src))
+    interactive::run_play()
 }
 
 fn main() {
     #![allow(unused_assignments)]
-    if std::env::args().any(|a| a == "--play") {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--autotest") {
+        if let Err(e) = interactive::run_autotest(&args) {
+            eprintln!("[hello_nightwatch] autotest failed: {e}");
+            std::process::exit(3);
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--play") {
         if let Err(e) = run_play() {
             eprintln!("[hello_nightwatch] play failed: {e}");
             std::process::exit(1);

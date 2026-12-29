@@ -720,3 +720,53 @@ run(cfg, Box::new(Game { x: 0.0 })).expect("window");
 - Ограничения: кадр — 1280×720 ARGB (`UiBlit`), размер зашит; shell и `renderer_2d` используют разные
   wgpu-устройства, кадр передаётся через `Vec<u32>` (CPU); `FrameSource::update` вызывается из
   `about_to_wait` с `ControlFlow::Poll`, `dt` ограничен 0.1 с.
+
+## 22. Интерактивный игровой цикл: фиксированный шаг, `InputState` → ввод игры, детерминированный реплей
+
+Схема из `demos/hello_nightwatch/src/interactive.rs`: окно `kengai_shell` даёт `dt` и `InputState`,
+игра живёт на фиксированном шаге 1/60 с и принимает нейтральный `Pad` — поэтому один и тот же код
+работает и в окне (живой ввод), и в headless-автотесте (бот + реплей).
+
+```rust
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Pad { mv: [f32; 2], aim: [f32; 2], attack: bool, shield: bool, dash: bool, restart: bool }
+
+impl Game {
+    fn step(&mut self, pad: Pad) { /* 1/60 с: движение, щит, рывок, выстрелы, ИИ, волны, исход */ }
+    fn state_hash(&self) -> u64 { /* FNV-1a по квантованному состоянию (позиции, hp, враги, снаряды) */ }
+}
+
+// Окно: копим dt и крутим фиксированные шаги; фронты (dash/restart) — только на первом шаге кадра.
+fn update(&mut self, dt: f32, input: &mut InputState) -> Option<Vec<u32>> {
+    let pad = Pad {
+        mv: [held(input, Key::D) - held(input, Key::A), held(input, Key::S) - held(input, Key::W)],
+        aim: [input.mouse[0] - self.hero_screen_x, input.mouse[1] - self.hero_screen_y],
+        attack: input.mouse_left || input.is_held(Key::F),
+        shield: input.is_held(Key::Space),
+        dash: input.was_pressed(Key::Shift),
+        restart: input.was_pressed(Key::R),
+        ..Default::default()
+    };
+    self.acc += dt.min(0.1);
+    while self.acc >= STEP { let mut p = pad; if !first { p.dash = false; p.restart = false; } self.game.step(p); self.acc -= STEP; }
+    Some(render(&mut self.r, &self.assets, &self.game)) // renderer_2d → Vec<u32> 1280×720
+}
+
+// Автотест: бот пишет Pad-ы, затем свежий Game повторяет их и сверяет state_hash() каждый кадр.
+let mut g = Game::new(SEED, &tune);
+let mut pads = Vec::new();
+while g.steps < MAX { let p = bot_pad(&g); pads.push(p); g.step(p); }
+let mut g2 = Game::new(SEED, &tune);
+for p in &pads { g2.step(*p); }
+assert_eq!(g.state_hash(), g2.state_hash());
+```
+
+- `Pad` — единственный вход симуляции: живой `InputState` (`is_held`/`was_pressed`/`mouse_left`/`mouse`)
+  маппится в него в `FrameSource::update`; бот в `--autotest` строит `Pad` по состоянию `Game`.
+- Фронты (рывок, рестарт) применяются один раз за кадр, а не на каждом фиксированном шаге.
+- `state_hash()` включает время, героя, hp/ману, волну, исход, врагов (позиции, hp, состояние, таймеры)
+  и снаряды; сравнение хешей на каждом событии (каждые 60 кадров + финал) ловит любое расхождение.
+- Рендер `--play` и headless-рендер кадров автотеста используют одну функцию `render_game`,
+  поэтому кадры детерминированного прогона совпадают с окном.
+- Проверка: `cargo run -p hello_nightwatch --offline -- --autotest` (добавлено в CI) —
+  `outcome=win frames=1160 hash_match=true`, `lose-check: outcome=lose frames=651 ok=true`.
